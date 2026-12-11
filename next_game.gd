@@ -72,6 +72,7 @@ var next_equipment_roll := EQUIPMENT_INTERVAL
 var equipment_expires := 0.0
 var equipment_kills := EquipmentCatalog.empty_counts()
 var equipment_view:EquipmentCatalogView
+var catalog_button:Button
 var rare_feedback:Label
 var rare_feedback_remaining := 0.0
 var tab_error:Label
@@ -100,7 +101,7 @@ func _build_ui()->void:
 	start_button.get_parent().move_child(prep_actions, start_button.get_index() + 1)
 	V2Interface.button(prep_actions, "ターゲット編集", _open_main_target_editor, true)
 	V2Interface.button(prep_actions, "実績一覧", _open_achievements)
-	V2Interface.button(prep_actions, "図鑑", _open_equipment_catalog)
+	catalog_button = V2Interface.button(prep_actions, "図鑑", _open_equipment_catalog)
 	equipment_view = EquipmentCatalogView.new()
 	equipment_view.theme = TrainerTheme.create()
 	ui.add_child(equipment_view)
@@ -445,11 +446,9 @@ func _refresh_prep()->void:
 		difficulty_buttons[difficulty].set_pressed_no_signal(difficulty == selected_difficulty)
 	difficulty_row.hide()
 	difficulty_info.hide()
-	training_kind_info.hide()
+	training_kind_info.show()
 	prep_goal.hide()
-	training_kind_info.text = "60秒の有効な測定から兵士を作ります。途中終了は進行達成に含めません。" if selected_measurement else "自由練習の撃破・有効追従1秒で達成を積み、次の武器へ。"
-	if selected_weapon >= 3:
-		training_kind_info.text += " この練習は兵士に採用できません。"
+	training_kind_info.text = "%s　／　%s" % [TrainingCatalog.NAMES[selected_weapon], "兵士測定・60秒" if selected_measurement else "自由練習・時間無制限"]
 	difficulty_info.text = "測定は従来の固定条件・位置固定。視点操作は自由です。" if selected_measurement else TrainingCatalog.difficulty_text(selected_weapon, selected_difficulty)
 	start_button.text = "練習開始"
 	start_button.disabled = bool(data.get("migration_failed", false))
@@ -507,7 +506,7 @@ func _update_progress_ui()->void:
 	if context != progress_context:
 		progress_context = context
 		progression_view.set_context(context[0], context[1], context[2])
-	progression_view.set_notifications_active(app_focused and mode != Mode.PAUSED and not info_panel.visible)
+	progression_view.set_notifications_active(app_focused and mode != Mode.PAUSED and interaction == Interaction.NONE and not info_panel.visible and not progression_view.is_overlay_open() and not durable_busy)
 
 func _open_roster()->void:
 	if mode in [Mode.TRAINING, Mode.COUNTDOWN]:
@@ -1872,13 +1871,16 @@ func _update_hud()->void:
 			and int(stats.get("hits", 0)) >= 3 and not bool(data.get("tab_guide_seen", false))
 
 func _show_prep()->void:
-	if equipment_view and equipment_view.visible:
+	var from_catalog := equipment_view != null and equipment_view.visible
+	if from_catalog:
 		equipment_view.hide()
 		interaction = Interaction.NONE
 	selected_measurement = false
 	if not Progression.unlocked(data, selected_weapon):
 		selected_weapon = 0
 	super._show_prep()
+	if from_catalog:
+		catalog_button.grab_focus()
 
 func _present_result()->void:
 	var weapon := int(last_result_record.get("weapon", 0))

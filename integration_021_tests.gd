@@ -273,11 +273,13 @@ func check_equipment_targets()->void:
 	game._show_prep()
 	game._open_equipment_catalog()
 	check(game.equipment_view.visible and not game.prep_panel.visible,"catalog did not open from main")
+	check(game.equipment_view.collection_summary.text.begins_with("発見 0 / 3"),"fresh catalog count")
 	for card:Dictionary in game.equipment_view.cards:
 		check(card.title.text == "???" and card.count.text == "累計撃破 0","undiscovered item revealed details")
 	await capture("catalog-undiscovered")
 	game.equipment_view.close_button.pressed.emit()
 	check(game.prep_panel.visible and not game.equipment_view.visible,"catalog return")
+	check(game.catalog_button.has_focus(),"catalog return lost keyboard focus")
 	begin(0)
 	game._set_rare_target(game.targets[0],false)
 	game._spawn_equipment_target(0)
@@ -369,6 +371,7 @@ func check_equipment_targets()->void:
 	game._show_prep()
 	game._open_equipment_catalog()
 	await capture("catalog-discovered")
+	check(game.equipment_view.collection_summary.text == "発見 3 / 3","catalog counted repeat kills as discoveries")
 	game._show_prep()
 	begin(0,true)
 	game.training_elapsed = 5.0

@@ -115,7 +115,10 @@ static func _build_prep(g)->void:
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(center)
 	var content := column(center)
-	content.custom_minimum_size.x = 880
+	var fit_content := func():
+		content.custom_minimum_size.x = clampf(g.get_viewport().get_visible_rect().size.x - 96.0,0.0,880.0)
+	g.get_viewport().size_changed.connect(fit_content)
+	fit_content.call()
 	var modes := HBoxContainer.new()
 	content.add_child(modes)
 	g.free_button = button(modes, "自由練習 — 無制限", g._select_measurement.bind(false), true)

@@ -53,6 +53,16 @@ func _run() -> void:
 	assert(view.is_overlay_open())
 	view.close_overlay()
 	assert(not view.is_overlay_open())
+	view.enqueue_notification({"id":"first","title":"最初の通知"})
+	view._process(0.12)
+	var elapsed:float = view._notification_time
+	view.set_notifications_active(false)
+	view.enqueue_notification({"id":"second","title":"次の通知"})
+	view._process(1.0)
+	assert(not view._notification_panel.is_visible_in_tree() and view._notification_time == elapsed)
+	view.set_notifications_active(true)
+	assert(view._notification_panel.is_visible_in_tree() and view._active_notification.id == "first")
+	assert(view._notification_time == elapsed and view._notification_queue.size() == 1)
 	var iris = IRIS.new()
 	root.add_child(iris)
 	await process_frame

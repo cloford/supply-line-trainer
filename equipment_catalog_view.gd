@@ -9,6 +9,9 @@ class Icon extends Control:
 
 	func _draw()->void:
 		var radius := minf(size.x,size.y) * 0.43
+		var center := size * 0.5
+		draw_circle(center,radius,Color("162839") if discovered else Color("13212c"))
+		draw_arc(center,radius,0,TAU,96,Color("446372") if discovered else Color("2c3c49"),1.25,true)
 		if not discovered:
 			var outline := _place(EquipmentCatalog.outline(kind),radius)
 			draw_colored_polygon(outline,Color("090f17"))
@@ -26,13 +29,20 @@ class Icon extends Control:
 
 var cards:Array[Dictionary] = []
 var close_button:Button
+var collection_summary:Label
 
 func _ready()->void:
 	color = Color("09151e")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var margin := V2Interface.margin(self,32)
 	var page := V2Interface.column(margin,20)
-	V2Interface.label(page,"図鑑",30)
+	var header := HBoxContainer.new()
+	page.add_child(header)
+	var title_label := V2Interface.label(header,"図鑑",30)
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	collection_summary = V2Interface.label(header,"",18)
+	collection_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
+	collection_summary.add_theme_color_override("font_color",Color("92d6d1"))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",16)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -67,13 +77,19 @@ func _ready()->void:
 	hide()
 
 func open(counts:Array)->void:
+	var discovered_count := 0
 	for kind in cards.size():
 		var card := cards[kind]
 		var discovered := int(counts[kind]) > 0
+		if discovered:
+			discovered_count += 1
 		card.icon.discovered = discovered
 		card.icon.queue_redraw()
 		card.title.text = EquipmentCatalog.NAMES[kind] if discovered else "???"
 		card.count.text = "累計撃破 %d" % int(counts[kind])
-		card.lore.text = EquipmentCatalog.DESCRIPTIONS[kind] if discovered else "未発見"
+		card.lore.text = EquipmentCatalog.DESCRIPTIONS[kind] if discovered else ""
+	collection_summary.text = "発見 %d / %d" % [discovered_count,cards.size()]
+	if discovered_count == 0:
+		collection_summary.text += "　ハンドガンの自由練習で装備標的を撃破"
 	show()
 	close_button.grab_focus()

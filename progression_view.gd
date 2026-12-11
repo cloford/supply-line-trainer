@@ -169,7 +169,15 @@ func is_overlay_open() -> bool:
 	return not _overlay.is_empty()
 
 func set_notifications_active(active: bool) -> void:
+	if active == _notifications_active:
+		return
 	_notifications_active = active
+	if not _built:
+		return
+	_notification_panel.visible = active and not _notification_phase.is_empty()
+	visible = _notification_panel.visible or _roster_panel.visible or _achievements_panel.visible
+	if active:
+		_start_next_notification()
 
 func _build() -> void:
 	if _built:
@@ -401,7 +409,7 @@ func _rebuild_achievements(achievements: Array) -> void:
 		widget.date.visible = bool(achievement.get("unlocked",false)) and not unlocked_at.is_empty()
 
 func _start_next_notification() -> void:
-	if not _built or _notification_phase != "" or _notification_queue.is_empty():
+	if not _built or not _notifications_active or _notification_phase != "" or _notification_queue.is_empty():
 		return
 	_active_notification = _notification_queue.pop_front()
 	_notification_title.text = str(_active_notification.get("heading", "実績解除！"))
