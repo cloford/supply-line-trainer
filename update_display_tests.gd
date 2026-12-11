@@ -26,6 +26,9 @@ func _run()->void:
 	updater.release_version = "0.2.7"
 	if game._can_auto_apply_update():failures.append("auto apply must be opt-in")
 	game.data.settings.auto_apply_update = true
+	game.app_focused = false
+	if game._can_auto_apply_update():failures.append("unfocused menu allowed auto apply")
+	game.app_focused = true
 	if not game._can_auto_apply_update():failures.append("safe main screen did not allow auto apply")
 	game._open_main_target_editor()
 	if game._can_auto_apply_update():failures.append("auto apply interrupts target editing")
