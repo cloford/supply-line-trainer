@@ -20,10 +20,32 @@ static func checkpoint(data:Dictionary, record:Dictionary)->void:
 		Progression.migrate(data)
 	if not bool(record.get("progress_measurement",false)) and not record.has("measurement"):
 		Progression.apply_record(data,record,previous)
+		record = _apply_equipment_kills(data,record,previous)
 	var before := str(data.credits)
 	TrainingLedger.checkpoint(data,record)
 	var delta := BigUInt.subtract(str(data.credits),before)
 	data.lifetime_credits = BigUInt.add(str(data.lifetime_credits),delta)
+
+static func _apply_equipment_kills(data:Dictionary, record:Dictionary, previous:Dictionary)->Dictionary:
+	if int(record.get("weapon",-1)) != 0 or int(record.get("duration",0)) != 0:
+		return record
+	var counts:Variant = record.get("equipment_kills")
+	var prior:Variant = previous.get("equipment_kills")
+	if not EquipmentCatalog.valid_counts(counts):
+		if not EquipmentCatalog.valid_counts(prior):
+			return record
+		counts = prior
+	if not EquipmentCatalog.valid_counts(prior):
+		prior = EquipmentCatalog.empty_counts()
+	var total:Array = data.get("equipment_catalog",EquipmentCatalog.empty_counts())
+	var cumulative:Array = counts.duplicate()
+	for kind in cumulative.size():
+		cumulative[kind] = maxi(int(counts[kind]),int(prior[kind]))
+		total[kind] = int(total[kind]) + cumulative[kind] - int(prior[kind])
+	data.equipment_catalog = total
+	var updated := record.duplicate()
+	updated.equipment_kills = cumulative
+	return updated
 
 static func finish(data:Dictionary, record:Dictionary, status:String, measurement:Dictionary = {})->void:
 	if float(record.get("elapsed",0.0)) <= 0.0 or _settled(data,str(record.get("id",""))):

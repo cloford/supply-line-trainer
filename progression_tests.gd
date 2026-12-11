@@ -155,6 +155,7 @@ func _init()->void:
 	check(Progression.pending_notifications(migrated_file).is_empty(),"old file notifications silent")
 	check(Progression.total(V2Save.load_data()) == 11,"old file migration only once")
 	var old_tracking := V2Save.defaults()
+	old_tracking.erase("equipment_catalog")
 	old_tracking.credits = "27"
 	old_tracking.progression.tracking_seconds = 30.2
 	old_tracking.progression.total = 30
@@ -164,6 +165,7 @@ func _init()->void:
 		var id := "tracking_%d" % seconds
 		check(restored_tracking.progression.achievements.has(id) and id in restored_tracking.progression.seen,"restore tracking milestone silently " + id)
 	check(restored_tracking.credits == "27" and Progression.pending_notifications(restored_tracking).is_empty(),"restoration gives no credits or toasts")
+	check(restored_tracking.equipment_catalog == [0,0,0],"old save begins with the catalog undiscovered")
 	check(V2Save.load_data().progression == restored_tracking.progression,"restored achievements persisted once")
 	var old_duplicate := record("old-file",0,11)
 	V2Ledger.finish(migrated_file,old_duplicate,"終了")
@@ -188,6 +190,11 @@ func _init()->void:
 		elif entitlement == "interrupted_history":veteran.training_history = [{"measurement":{"measurement_version":V2Rules.MEASUREMENT_VERSION,"elapsed":8.0,"interrupted":true,"completed":false}}]
 		else:veteran.completed_measurement_ids = ["existing"]
 		check(Progression.measurement_unlocked(veteran),"existing measurement right preserved "+entitlement)
+	var catalog_data := V2Save.defaults()
+	catalog_data.equipment_catalog = [1,2,3]
+	check(V2Save.save_data(catalog_data),"seed equipment data before reset")
+	var reset := V2Save.reset_all()
+	check(reset.get("okay",false) and V2Save.load_data().equipment_catalog == [0,0,0],"full reset did not clear equipment catalog")
 	if failures.is_empty():
 		print("PROGRESSION_OK: boundaries, fractional AR, valid measurement only, exclusions, save retry/reload, factual migration, preserved locks")
 		quit(0)

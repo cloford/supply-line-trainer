@@ -404,6 +404,7 @@ func _start_next_notification() -> void:
 	if not _built or _notification_phase != "" or _notification_queue.is_empty():
 		return
 	_active_notification = _notification_queue.pop_front()
+	_notification_title.text = str(_active_notification.get("heading", "実績解除！"))
 	_notification_name.text = str(_active_notification.get("title", "実績解除"))
 	_notification_description.text = str(_active_notification.get("description", ""))
 	visible = true

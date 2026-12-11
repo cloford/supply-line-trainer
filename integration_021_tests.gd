@@ -259,6 +259,128 @@ func check_rare_targets()->void:
 	game.data = V2Save.defaults()
 	game.combat.set_data(game.data)
 
+func check_operation_layout(name:String)->void:
+	await frames()
+	var clip:Rect2 = game.settings_scroll.get_global_rect()
+	for control:Control in [game.sensitivity_game, game.sensitivity_edit, game.sensitivity_slider, game.dpi_spin, game.cm_label, game.fov_spin, game.fov_slider]:
+		check(clip.encloses(control.get_global_rect()), "operation content clipped / " + name + " / " + str(control))
+	var scrollbar:VScrollBar = game.settings_scroll.get_v_scroll_bar()
+	check(scrollbar.max_value - scrollbar.page <= 0.5, "operation tab requires scrolling / " + name)
+	check(not game.crosshair_preview_box.visible, "crosshair preview on operation tab")
+	await capture("operation-" + name)
+
+func check_equipment_targets()->void:
+	game._show_prep()
+	game._open_equipment_catalog()
+	check(game.equipment_view.visible and not game.prep_panel.visible,"catalog did not open from main")
+	for card:Dictionary in game.equipment_view.cards:
+		check(card.title.text == "???" and card.count.text == "累計撃破 0","undiscovered item revealed details")
+	await capture("catalog-undiscovered")
+	game.equipment_view.close_button.pressed.emit()
+	check(game.prep_panel.visible and not game.equipment_view.visible,"catalog return")
+	begin(0)
+	game._set_rare_target(game.targets[0],false)
+	game._spawn_equipment_target(0)
+	var ordinary_equipment:StaticBody3D = game.equipment_target
+	game.camera.look_at(game.camera.global_position+Vector3.BACK)
+	game._fire_shot()
+	check(game.stats.kills == 0 and game.equipment_target == ordinary_equipment,"miss removed equipment or recorded a kill")
+	await aim()
+	game._fire_shot()
+	check(game.stats.kills == 1 and int(game.stats.get("rare_bonus",0)) == 0 and game.equipment_target == ordinary_equipment and game.data.equipment_catalog == [0,0,0],"ordinary kill affected equipment")
+	await game._finish_training(false)
+	check(not game.equipment_target,"finish left unsettled equipment on screen")
+	game.data = V2Save.defaults()
+	game.combat.set_data(game.data)
+	begin(0)
+	game.camera.rotation = Vector3.ZERO
+	game.player.rotation = Vector3.ZERO
+	game._set_rare_target(game.targets[0],true)
+	var gold_rng:int = game.rare_rng.state
+	var seed_value := 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	while rng.randf() >= 0.1:
+		seed_value += 1
+		rng.seed = seed_value
+	game.equipment_rng.seed = seed_value
+	game.training_elapsed = 2.99
+	game._tick_equipment_target()
+	check(not game.equipment_target,"equipment spawned before its interval")
+	game.training_elapsed = 3.0
+	game._tick_equipment_target()
+	check(game.targets.size() == 2 and game.targets[0].has_node("RareRing") and game.rare_rng.state == gold_rng,"equipment replaced or rerolled gold")
+	var expires:float = game.equipment_expires
+	var equipment_state:int = game.equipment_rng.state
+	var equipment:StaticBody3D = game.equipment_target
+	game._open_tab()
+	game._process(0.5)
+	game._close_tab()
+	game._open_pause()
+	game._process(0.5)
+	game._resume_pause()
+	check(game.training_elapsed == 3.0 and game.equipment_expires == expires and game.equipment_target == equipment and game.equipment_rng.state == equipment_state,"Tab or Esc advanced equipment timer")
+	await create_timer(0.25).timeout
+	game.training_elapsed = 6.0
+	game._tick_equipment_target()
+	check(game.equipment_target == equipment and game.equipment_rng.state == equipment_state,"occupied slot rolled again")
+	game.training_elapsed = expires
+	game._tick_equipment_target()
+	check(not game.equipment_target and game.targets.size() == 1 and game.data.equipment_catalog == [0,0,0],"expiry counted as discovery")
+	var gold_position:Vector3 = game.targets[0].position
+	for pass_index in 2:
+		for kind in 3:
+			game.camera.rotation = Vector3.ZERO
+			game._spawn_equipment_target(kind)
+			check(game.equipment_target != null and game.targets.size() == 2,"fixture could not place equipment")
+			if not game.equipment_target:continue
+			await aim(1)
+			if pass_index == 0:await capture("equipment-%d" % kind)
+			check(game._ray_hit().get("index",-1) == 1,"equipment is not independently hittable")
+			game.mouse_blocked = false
+			var bonus_before:int = game.stats.get("rare_bonus",0)
+			var score_before:int = game._training_result().score
+			game._fire_shot()
+			var total_delta:int = game._training_result().score - score_before
+			check(total_delta > 0 and total_delta % 10 == 0 and int(game.stats.rare_bonus) - bonus_before == total_delta / 10 * 9,"equipment awarded more or less than one rare bonus")
+			check(not game.equipment_target and game.targets[0].position == gold_position and game.targets[0].has_node("RareRing"),"equipment hit moved gold target")
+			check(int(game.data.equipment_catalog[kind]) == pass_index+1,"equipment catalog kill count wrong")
+			V2Ledger.checkpoint(game.data,game._session_record())
+			check(int(game.data.equipment_catalog[kind]) == pass_index+1,"equipment checkpoint duplicated kill")
+	var notifications:int = game.progression_view._notification_queue.filter(func(item):return str(item.id).begins_with("catalog_")).size()
+	if str(game.progression_view._active_notification.get("id","")).begins_with("catalog_"):
+		notifications += 1
+	check(notifications == 3,"catalog discovery notification repeated or missing")
+	for notice in game.progression_view._notification_queue:
+		if str(notice.id).begins_with("catalog_"):
+			check(notice.heading == "図鑑に登録" and notice.title in EquipmentCatalog.NAMES,"catalog notice omitted heading or item name")
+	await aim(0)
+	game._fire_shot()
+	check(game.data.equipment_catalog == [2,2,2] and game.stats.kills == 7,"gold hit changed equipment count or standard progress")
+	var expected:int = game._training_result().score
+	var active:Dictionary = game.data.active_training.duplicate(true)
+	check(V2Save.save_data(game.data),"save equipment checkpoint")
+	var restored := V2Save.load_data()
+	check(restored.equipment_catalog == [2,2,2] and int(restored.credits) == expected,"restored equipment or credits differ")
+	V2Ledger.finish(restored,active,"終了")
+	check(restored.equipment_catalog == [2,2,2] and int(restored.credits) == expected,"interruption paid twice")
+	await game._finish_training(false)
+	check(game.data.equipment_catalog == [2,2,2] and int(game.data.credits) == expected,"early finish lost equipment")
+	game._show_prep()
+	game._open_equipment_catalog()
+	await capture("catalog-discovered")
+	game._show_prep()
+	begin(0,true)
+	game.training_elapsed = 5.0
+	equipment_state = game.equipment_rng.state
+	game._tick_equipment_target()
+	check(not game.equipment_target and game.equipment_rng.state == equipment_state,"measurement rolled equipment")
+	await game._finish_training(false)
+	for notice_phase in 30:
+		game.progression_view._process(4.0)
+	game.data = V2Save.defaults()
+	game.combat.set_data(game.data)
+
 func _run()->void:
 	if OS.get_environment("SLT_TEST_DATA") != "1":
 		quit(2)
@@ -279,6 +401,7 @@ func _run()->void:
 	game.data.settings.hit_sound = 3
 	await check_ui_edits()
 	await check_rare_targets()
+	await check_equipment_targets()
 	check(Progression.total(game.data) == 0 and Progression.unlocked(game.data,0) and not Progression.unlocked(game.data,1), "new game locks wrong")
 	check(game.slot_buttons.size() == 3 and game.data.profiles.size() == 3, "army slots expanded")
 	await capture("01-first-preparation")
@@ -539,6 +662,9 @@ func _run()->void:
 		root.content_scale_size = dimensions
 		game._show_prep()
 		await capture("prep-%dx%d" % [dimensions.x,dimensions.y])
+		game._open_settings_from_screen()
+		await check_operation_layout("main-%dx%d" % [dimensions.x,dimensions.y])
+		game._settings_back()
 		game._open_achievements()
 		await capture("achievements-%dx%d" % [dimensions.x,dimensions.y])
 		game.progression_view.close_overlay()
@@ -548,6 +674,12 @@ func _run()->void:
 		await capture("roster-%dx%d" % [dimensions.x,dimensions.y])
 		game.progression_view.close_overlay()
 		game._open_settings_page()
+		await check_operation_layout("escape-%dx%d" % [dimensions.x,dimensions.y])
+		root.size = dimensions - Vector2i(80,40)
+		root.content_scale_size = root.size
+		await check_operation_layout("resize-%dx%d" % [root.size.x,root.size.y])
+		root.size = dimensions
+		root.content_scale_size = dimensions
 		for category in 4:
 			game._select_settings_tab(category)
 			if category == 3:

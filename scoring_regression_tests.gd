@@ -57,6 +57,8 @@ func _run()->void:
 		game.mode = game.Mode.TRAINING
 		game.mouse_blocked = false
 		game.training_elapsed = 0.5
+		if weapon == 0:
+			game._set_rare_target(game.targets[0],false)
 		game.camera.look_at(game.targets[0].global_position)
 		var before:Dictionary = game._training_result()
 		if weapon == 1:

@@ -1,4 +1,4 @@
-# Aim Runner — 0.2.8
+# Aim Runner — 0.2.9
 
 Windows向けのエイム練習ゲームです。訓練場で練習しながら種目を切り替え、射撃記録から三人の部隊を作れます。
 
@@ -6,7 +6,7 @@ Windows向けのエイム練習ゲームです。訓練場で練習しながら�
 
 **0.2.5からはゲーム内で更新できます。** 練習を終了してメイン画面に戻り、設定の「更新／情報」で「更新を確認」を押します。取得が済んだら「再起動して更新」を選びます。
 
-0.25以前から移る場合や初めて遊ぶ場合は、最新ZIP全体を別フォルダーへ展開し、`SupplyLineTrainer.exe` を起動してください。同じ場所のPCKが必要です。[0.2.8正式リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.8)
+0.25以前から移る場合や初めて遊ぶ場合は、最新ZIP全体を別フォルダーへ展開し、`SupplyLineTrainer.exe` を起動してください。同じ場所のPCKが必要です。[0.2.9正式リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.9)
 
 メイン画面と「更新／情報」に、実行中の版・公開最新版との比較結果・確認時刻が表示されます。「メイン画面に戻ったときに自動で更新・再起動」を有効にして設定を適用すると、次回以降は取得と検証を済ませた更新をメイン画面で自動適用します。練習や編集中の操作を終えるまで待機します。
 
@@ -57,6 +57,6 @@ Esc内の「検証用操作」から全データを初期化できます。**感
 
 ## 検証とフィードバック
 
-[0.2.8の検証](docs/028-verification.md) ／ [全変更履歴](CHANGELOG.md) ／ [版別の更新内容とDiscussion](docs/versions.md)
+[0.2.9の検証](docs/029-verification.md) ／ [全変更履歴](CHANGELOG.md) ／ [版別の更新内容とDiscussion](docs/versions.md)
 
-実行中の版番号・Windows環境・再現手順を添えてお寄せください。[0.2.8専用Discussion](https://github.com/cloford/supply-line-trainer/discussions/21)
+実行中の版番号・Windows環境・再現手順を添えてお寄せください。[0.2.9専用Discussion](https://github.com/cloford/supply-line-trainer/discussions/22)

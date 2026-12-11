@@ -77,6 +77,7 @@ var battle_hud:Label
 var battle_progress:ProgressBar
 var crosshair:AimCrosshair
 var crosshair_preview:AimCrosshair
+var crosshair_preview_box:PanelContainer
 var battle_view:BattleView
 var army_return_mode := Mode.PREP
 var army_title:Label
@@ -483,26 +484,36 @@ func _build_pause_panel()->Control:
 	var settings_button:=Button.new();settings_button.text="設定";settings_button.custom_minimum_size.y=52;settings_button.pressed.connect(_open_settings_page);pause_menu.add_child(settings_button)
 	pause_end_button=Button.new();pause_end_button.text="訓練を終了";pause_end_button.custom_minimum_size.y=52;pause_end_button.pressed.connect(_end_early);pause_menu.add_child(pause_end_button)
 	settings_page=VBoxContainer.new();settings_page.size_flags_vertical=Control.SIZE_EXPAND_FILL;settings_page.add_theme_constant_override("separation",8);outer.add_child(settings_page)
+	settings_page.visibility_changed.connect(_resize_pause_card.bind(overlay))
 	var st:=_label("設定",26);st.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;settings_page.add_child(st)
 	settings_tabs=HBoxContainer.new();settings_page.add_child(settings_tabs)
 	for index in 4:
 		var tab:=Button.new();tab.text=["操作","照準","音","更新／情報"][index];tab.toggle_mode=true;tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tab.pressed.connect(_select_settings_tab.bind(index));settings_tabs.add_child(tab)
-	var preview_box:=PanelContainer.new();preview_box.custom_minimum_size.y=72;settings_page.add_child(preview_box)
-	crosshair_preview=AimCrosshair.new();crosshair_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);preview_box.add_child(crosshair_preview)
+	crosshair_preview_box=PanelContainer.new();crosshair_preview_box.custom_minimum_size.y=72;settings_page.add_child(crosshair_preview_box)
+	crosshair_preview=AimCrosshair.new();crosshair_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);crosshair_preview_box.add_child(crosshair_preview)
 	settings_scroll=ScrollContainer.new();settings_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;settings_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;settings_page.add_child(settings_scroll)
 	var settings_body:=VBoxContainer.new();settings_body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;settings_scroll.add_child(settings_body)
 	for index in 4:
 		var section:=VBoxContainer.new();section.size_flags_horizontal=Control.SIZE_EXPAND_FILL;section.add_theme_constant_override("separation",6);settings_body.add_child(section);setting_sections.append(section)
 	var v:VBoxContainer=setting_sections[0]
-	v.add_child(_label("感度基準ゲーム",15));sensitivity_game=OptionButton.new()
+	v.add_theme_constant_override("separation",12)
+	var preset_row:=_operation_row(v,"感度基準ゲーム")
+	sensitivity_game=OptionButton.new();sensitivity_game.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	for preset in Balance.SENSITIVITY_PRESETS:sensitivity_game.add_item(preset.name)
-	sensitivity_game.item_selected.connect(func(_value):_settings_changed());v.add_child(sensitivity_game)
-	v.add_child(_label("ゲーム内感度",15));sensitivity_edit=LineEdit.new();sensitivity_edit.text_changed.connect(_sensitivity_text_changed);v.add_child(sensitivity_edit)
-	sensitivity_slider=HSlider.new();sensitivity_slider.min_value=0.001;sensitivity_slider.max_value=100;sensitivity_slider.step=0.000001;sensitivity_slider.exp_edit=true;sensitivity_slider.value_changed.connect(_sensitivity_slider_changed);v.add_child(sensitivity_slider)
-	v.add_child(_label("DPI（表示計算用）",15));dpi_spin=SpinBox.new();dpi_spin.min_value=100;dpi_spin.max_value=64000;dpi_spin.step=50;dpi_spin.value_changed.connect(func(_value):_settings_changed());v.add_child(dpi_spin)
-	cm_label=_label("",14);v.add_child(cm_label)
-	v.add_child(_label("水平FOV（4:3基準）",15));fov_spin=SpinBox.new();fov_spin.min_value=75;fov_spin.max_value=110;fov_spin.step=0.1;fov_spin.value_changed.connect(_fov_spin_changed);v.add_child(fov_spin)
-	fov_slider=HSlider.new();fov_slider.min_value=75;fov_slider.max_value=110;fov_slider.step=0.1;fov_slider.value_changed.connect(_fov_slider_changed);v.add_child(fov_slider)
+	sensitivity_game.item_selected.connect(func(_value):_settings_changed());preset_row.add_child(sensitivity_game)
+	var sensitivity_row:=_operation_row(v,"ゲーム内感度")
+	sensitivity_edit=LineEdit.new();sensitivity_edit.custom_minimum_size.x=146;sensitivity_edit.text_changed.connect(_sensitivity_text_changed);sensitivity_row.add_child(sensitivity_edit)
+	sensitivity_slider=HSlider.new();sensitivity_slider.min_value=0.001;sensitivity_slider.max_value=100;sensitivity_slider.step=0.000001;sensitivity_slider.exp_edit=true;sensitivity_slider.value_changed.connect(_sensitivity_slider_changed);sensitivity_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;sensitivity_row.add_child(sensitivity_slider)
+	sensitivity_slider.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	var dpi_row:=_operation_row(v,"DPI（表示計算用）")
+	dpi_spin=SpinBox.new();dpi_spin.min_value=100;dpi_spin.max_value=64000;dpi_spin.step=50;dpi_spin.value_changed.connect(func(_value):_settings_changed());dpi_row.add_child(dpi_spin)
+	dpi_spin.custom_minimum_size.x=146
+	cm_label=_label("",14);cm_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;cm_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;dpi_row.add_child(cm_label)
+	var fov_row:=_operation_row(v,"水平FOV（4:3基準）")
+	fov_spin=SpinBox.new();fov_spin.min_value=75;fov_spin.max_value=110;fov_spin.step=0.1;fov_spin.value_changed.connect(_fov_spin_changed);fov_row.add_child(fov_spin)
+	fov_slider=HSlider.new();fov_slider.min_value=75;fov_slider.max_value=110;fov_slider.step=0.1;fov_slider.value_changed.connect(_fov_slider_changed);fov_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fov_row.add_child(fov_slider)
+	fov_spin.custom_minimum_size.x=146
+	fov_slider.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	v=setting_sections[1]
 	v.add_child(_label("クロスヘア形状",15));shape_option=OptionButton.new()
 	for shape_name in ["点","十字","隙間付き十字","円"]:shape_option.add_item(shape_name)
@@ -539,14 +550,28 @@ func _build_pause_panel()->Control:
 	call_deferred("_resize_pause_card",overlay)
 	return overlay
 
+func _operation_row(parent:VBoxContainer,title:String)->HBoxContainer:
+	var row:=HBoxContainer.new()
+	row.custom_minimum_size.y=44
+	row.add_theme_constant_override("separation",14)
+	parent.add_child(row)
+	var caption:=_label(title,15)
+	caption.custom_minimum_size.x=160
+	row.add_child(caption)
+	return row
+
 func _resize_pause_card(overlay:Control)->void:
-	if not pause_card: return
-	pause_card.custom_minimum_size=Vector2(maxf(300.0,minf(520.0,overlay.size.x-48.0)),maxf(220.0,minf(620.0,overlay.size.y-48.0)))
+	if not pause_card or not settings_page: return
+	var settings_visible:=settings_page.visible
+	var width:=760.0 if settings_visible else 520.0
+	var height:=minf(548.0,maxf(0.0,overlay.size.y-48.0)) if settings_visible else 0.0
+	pause_card.custom_minimum_size=Vector2(minf(width,maxf(0.0,overlay.size.x-48.0)),height)
 
 func _select_settings_tab(index:int)->void:
 	for i in setting_sections.size():
 		setting_sections[i].visible=i==index
 		settings_tabs.get_child(i).set_pressed_no_signal(i==index)
+	crosshair_preview_box.visible=index==1
 	if settings_scroll:settings_scroll.scroll_vertical=0
 
 func _build_update_controls(parent:Node)->void:

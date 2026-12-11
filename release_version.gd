@@ -1,9 +1,9 @@
 class_name ReleaseVersion
 extends RefCounted
 
-const PUBLIC := "0.2.8"
+const PUBLIC := "0.2.9"
 const INTERNAL := PUBLIC
-const FEEDBACK_URL := "https://github.com/cloford/supply-line-trainer/discussions/21"
+const FEEDBACK_URL := "https://github.com/cloford/supply-line-trainer/discussions/22"
 
 static func parse(value:String)->Dictionary:
 	var regex := RegEx.new()

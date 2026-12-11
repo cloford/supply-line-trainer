@@ -42,7 +42,7 @@ var countdown_first_frame := false
 var phase_shoot_held := false
 var boot_retry:Button
 var close_requested := false
-enum Interaction { NONE, TAB, TARGET_EDIT, MAIN_TARGET_EDIT, RESET_TOOLS, RESET_CONFIRM, RESETTING }
+enum Interaction { NONE, TAB, TARGET_EDIT, MAIN_TARGET_EDIT, RESET_TOOLS, RESET_CONFIRM, RESETTING, CATALOG }
 var interaction := Interaction.NONE
 var tab_resume_mode := Mode.TRAINING
 var tab_held := false
@@ -63,6 +63,15 @@ var reset_thread:Thread
 var switch_in_progress := false
 var credit_feedback_amount := 0
 var rare_rng := RandomNumberGenerator.new()
+const EQUIPMENT_INTERVAL := 3.0
+const EQUIPMENT_LIFETIME := 5.0
+const EQUIPMENT_RADIUS := 0.67
+var equipment_rng := RandomNumberGenerator.new()
+var equipment_target:StaticBody3D
+var next_equipment_roll := EQUIPMENT_INTERVAL
+var equipment_expires := 0.0
+var equipment_kills := EquipmentCatalog.empty_counts()
+var equipment_view:EquipmentCatalogView
 var rare_feedback:Label
 var rare_feedback_remaining := 0.0
 var tab_error:Label
@@ -91,6 +100,11 @@ func _build_ui()->void:
 	start_button.get_parent().move_child(prep_actions, start_button.get_index() + 1)
 	V2Interface.button(prep_actions, "ターゲット編集", _open_main_target_editor, true)
 	V2Interface.button(prep_actions, "実績一覧", _open_achievements)
+	V2Interface.button(prep_actions, "図鑑", _open_equipment_catalog)
+	equipment_view = EquipmentCatalogView.new()
+	equipment_view.theme = TrainerTheme.create()
+	ui.add_child(equipment_view)
+	equipment_view.closed.connect(_show_prep)
 	V2Interface.button(pause_menu, "実績一覧", _open_achievements)
 	for control in pause_menu.get_children():
 		if control is Button and control.text == "練習条件を変更":control.hide()
@@ -511,6 +525,15 @@ func _open_achievements()->void:
 	progression_view.refresh(_progress_model())
 	progression_view.show_achievements()
 
+func _open_equipment_catalog()->void:
+	if mode != Mode.PREP or interaction != Interaction.NONE or durable_busy:
+		return
+	interaction = Interaction.CATALOG
+	prep_panel.hide()
+	navigation.hide()
+	ui.move_child(equipment_view,ui.get_child_count()-1)
+	equipment_view.open(data.get("equipment_catalog",EquipmentCatalog.empty_counts()))
+
 func _close_progress_overlay()->void:
 	roster_open = false
 	if mode == Mode.PAUSED:
@@ -555,7 +578,9 @@ func _input(event:InputEvent)->void:
 	if event.is_action_pressed("pause") and interaction != Interaction.NONE:
 		if event is InputEventKey and event.echo:return
 		get_viewport().set_input_as_handled()
-		if interaction == Interaction.MAIN_TARGET_EDIT:
+		if interaction == Interaction.CATALOG:
+			_show_prep()
+		elif interaction == Interaction.MAIN_TARGET_EDIT:
 			_cancel_target_edit()
 		elif interaction in [Interaction.TAB,Interaction.TARGET_EDIT]:
 			target_editor.hide()
@@ -575,7 +600,7 @@ func _prepare_form_focus()->void:
 		scope = condition_panel
 	if info_panel.is_visible_in_tree():
 		scope = info_panel
-	for overlay in [target_editor, reset_panel, reset_confirm]:
+	for overlay in [target_editor, reset_panel, reset_confirm, equipment_view]:
 		if overlay.is_visible_in_tree():
 			scope = overlay
 	var fields:Array[Control] = []
@@ -1158,6 +1183,8 @@ func _start_training()->void:
 	credit_feedback_amount = 0
 	rare_feedback_remaining = 0.0
 	rare_feedback.hide()
+	next_equipment_roll = EQUIPMENT_INTERVAL
+	equipment_kills = EquipmentCatalog.empty_counts()
 	phase_shoot_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	intro_first_spawn = intro_session
 	iris_intro.clear()
@@ -1231,6 +1258,9 @@ func _spawn_targets()->void:
 			_relocate_target(index)
 
 func _relocate_target(index:int)->void:
+	if targets[index] == equipment_target:
+		_remove_equipment_target()
+		return
 	if intro_first_spawn and index == 0:
 		intro_first_spawn = false
 		targets[index].position = Vector3(0.0,1.7,-7.0)
@@ -1246,6 +1276,76 @@ func _relocate_target(index:int)->void:
 
 static func _rare_roll(value:float)->bool:
 	return value < 0.1
+
+func _tick_equipment_target()->void:
+	if mode != Mode.TRAINING or not app_focused or training_weapon != 0 or training_measurement or intro_session:
+		return
+	if equipment_target and training_elapsed >= equipment_expires:
+		_remove_equipment_target()
+	if training_elapsed < next_equipment_roll:
+		return
+	next_equipment_roll = (floorf(training_elapsed / EQUIPMENT_INTERVAL) + 1.0) * EQUIPMENT_INTERVAL
+	if not equipment_target and _rare_roll(equipment_rng.randf()):
+		_spawn_equipment_target(equipment_rng.randi_range(0,EquipmentCatalog.NAMES.size()-1))
+
+func _spawn_equipment_target(kind:int)->void:
+	if equipment_target or targets.size() != 1:
+		return
+	var viewport := get_viewport().get_visible_rect()
+	var margin := viewport.size * Vector2(0.15,0.18)
+	var safe_area := Rect2(viewport.position + margin,viewport.size - margin * 2.0)
+	var spots:Array[Vector3] = []
+	for x:float in [-7.4,-5.0,-2.5,0.0,2.5,5.0,7.4]:
+		for y:float in [1.45,2.7,3.95]:
+			var spot := Vector3(x,y,-6.4)
+			if not camera.is_position_behind(spot) and safe_area.has_point(camera.unproject_position(spot)) and _equipment_clear(spot,targets[0].position):
+				spots.append(spot)
+	if spots.is_empty():
+		return
+	equipment_target = StaticBody3D.new()
+	equipment_target.name = "EquipmentTarget"
+	equipment_target.set_meta("equipment_kind",kind)
+	equipment_target.position = spots[equipment_rng.randi_range(0,spots.size()-1)]
+	equipment_target.add_child(EquipmentCatalog.make_mesh(kind,EQUIPMENT_RADIUS))
+	var marker := Node3D.new()
+	marker.name = "CenterMark"
+	equipment_target.add_child(marker)
+	var collision := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = EQUIPMENT_RADIUS
+	collision.shape = sphere
+	equipment_target.add_child(collision)
+	target_root.add_child(equipment_target)
+	targets.append(equipment_target)
+	target_progress.append(0)
+	target_precisions.append(0.0)
+	target_spawn_times.append(training_elapsed)
+	equipment_expires = training_elapsed + EQUIPMENT_LIFETIME
+	_play_spawn(targets.size()-1)
+
+func _equipment_clear(equipment:Vector3, regular:Vector3)->bool:
+	var camera_position := camera.global_position
+	var first := equipment - camera_position
+	var second := regular - camera_position
+	# Leave enough angular space for the gold ring as well as both hit volumes.
+	var ordinary_radius := float(Balance.DIFFICULTY[training_difficulty].radius) * 1.17
+	var radii := asin(minf(1.0,EQUIPMENT_RADIUS/first.length())) + asin(minf(1.0,ordinary_radius/second.length()))
+	return first.angle_to(second) > radii + 0.035
+
+func _remove_equipment_target()->void:
+	if not equipment_target:
+		return
+	target_root.remove_child(equipment_target)
+	equipment_target.queue_free()
+	equipment_target = null
+	targets.pop_back()
+	target_progress.pop_back()
+	target_precisions.pop_back()
+	target_spawn_times.pop_back()
+
+func _clear_targets()->void:
+	_remove_equipment_target()
+	super._clear_targets()
 
 func _set_rare_target(target:StaticBody3D, rare:bool)->void:
 	if rare == target.has_meta("normal_material"):
@@ -1277,7 +1377,9 @@ func _rare_ring(radius:float)->MeshInstance3D:
 	return ring
 
 func _handgun_bonus(index:int, before:Dictionary)->bool:
-	if training_measurement or not targets[index].has_meta("normal_material"):
+	var target := targets[index]
+	var equipment := target == equipment_target
+	if training_measurement or (not equipment and not target.has_meta("normal_material")):
 		return false
 	# Use the same rounded marginal gain as an ordinary hit, including carried fractions.
 	var ordinary := maxi(0,int(_training_result().score)-int(before.score))
@@ -1285,7 +1387,13 @@ func _handgun_bonus(index:int, before:Dictionary)->bool:
 	rare_feedback.text = "レア標的 ×10　+%d" % (ordinary * 10)
 	rare_feedback_remaining = 1.6
 	rare_feedback.show()
-	_spawn_rare_hit(targets[index])
+	_spawn_rare_hit(target)
+	if equipment:
+		var kind := int(target.get_meta("equipment_kind"))
+		var counts:Array = data.get("equipment_catalog",EquipmentCatalog.empty_counts())
+		if int(counts[kind]) == 0 and int(equipment_kills[kind]) == 0:
+			progression_view.enqueue_notification({"id":"catalog_%d" % kind,"heading":"図鑑に登録","title":EquipmentCatalog.NAMES[kind]})
+		equipment_kills[kind] += 1
 	return true
 
 func _spawn_rare_hit(target:StaticBody3D)->void:
@@ -1338,8 +1446,10 @@ func _relocate_target_actual(index:int)->void:
 		for other in targets.size():
 			if other != index and candidate.distance_to(targets[other].position) < 1.6:
 				valid = false
-		if valid:
+		if valid and (not equipment_target or _equipment_clear(equipment_target.position,candidate)):
 			break
+		if equipment_target and attempt == 63:
+			candidate = previous
 	targets[index].position = candidate
 	target_progress[index] = 0
 	target_precisions[index] = 0.0
@@ -1374,10 +1484,10 @@ func _ray_hit()->Dictionary:
 	var endpoint := origin - camera.global_transform.basis.z * 100.0
 	var distance := INF
 	var result:Dictionary = {}
-	var radius:float = Balance.DIFFICULTY[training_difficulty].radius
 	for index in targets.size():
 		if not targets[index].is_visible_in_tree() or not bool(targets[index].get_meta("alive", true)):
 			continue
+		var radius := EQUIPMENT_RADIUS if targets[index] == equipment_target else float(Balance.DIFFICULTY[training_difficulty].radius)
 		var fraction := TrainingExtras.segment_sphere(origin, endpoint, targets[index].global_position, radius)
 		if fraction < distance:
 			distance = fraction
@@ -1583,6 +1693,7 @@ func _process(delta:float)->void:
 		_process_presentation(delta)
 	else:
 		super._process(delta)
+	_tick_equipment_target()
 	_maybe_progress_checkpoint()
 	_update_progress_ui()
 	if iris_intro:
@@ -1726,6 +1837,8 @@ func _session_record()->Dictionary:
 	record.progress_measurement = training_measurement
 	if int(stats.get("rare_bonus",0)) > 0:
 		record.rare_bonus = int(stats.rare_bonus)
+	if equipment_kills != EquipmentCatalog.empty_counts():
+		record.equipment_kills = equipment_kills.duplicate()
 	record.scoring_version = Balance.SCORING_VERSION if training_measurement or training_weapon == 4 else TargetScoring.VERSION
 	record.target_risk = training_risk if not training_measurement and training_weapon != 4 else null
 	if training_weapon >= 3:
@@ -1759,6 +1872,9 @@ func _update_hud()->void:
 			and int(stats.get("hits", 0)) >= 3 and not bool(data.get("tab_guide_seen", false))
 
 func _show_prep()->void:
+	if equipment_view and equipment_view.visible:
+		equipment_view.hide()
+		interaction = Interaction.NONE
 	selected_measurement = false
 	if not Progression.unlocked(data, selected_weapon):
 		selected_weapon = 0
