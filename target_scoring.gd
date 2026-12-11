@@ -25,6 +25,7 @@ static func score(weapon:int,difficulty:int,stats:Dictionary,carry:float)->Dicti
 	speed *= scale
 	streak *= scale
 	var weight := float(Balance.POINT_WEIGHTS[clampi(weapon,0,2)])*float(Balance.DIFFICULTY[clampi(difficulty,0,2)].reward)
+	var rare_bonus := maxi(0,int(stats.get("rare_bonus",0))) if weapon == 0 else 0
 	var exact := maxf(0.0,(base+center+speed+streak)*weight)
 	var cumulative := exact+clampf(carry,0.0,0.999999999)
 	var total := int(floor(cumulative+0.000000001))
@@ -32,4 +33,4 @@ static func score(weapon:int,difficulty:int,stats:Dictionary,carry:float)->Dicti
 	var s := int(floor(speed*weight))
 	var t := int(floor(streak*weight))
 	var accuracy := float(stats.get("hits",0))/maxf(1.0,float(stats.get("shots",0))) if weapon != 1 else float(stats.get("track_time",0.0))/maxf(0.001,float(stats.get("fire_time",0.0)))
-	return {"score":total,"supply":total,"accuracy":clampf(accuracy,0.0,1.0),"base":total-c-s-t,"center":c,"speed":s,"streak":t,"duration":0,"fraction":clampf(cumulative-float(total),0.0,0.999999999),"exact_points":exact}
+	return {"score":total+rare_bonus,"supply":total+rare_bonus,"accuracy":clampf(accuracy,0.0,1.0),"base":total-c-s-t,"center":c,"speed":s,"streak":t,"rare_bonus":rare_bonus,"duration":0,"fraction":clampf(cumulative-float(total),0.0,0.999999999),"exact_points":exact+rare_bonus}

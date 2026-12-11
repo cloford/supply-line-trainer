@@ -51,6 +51,7 @@ func _init()->void:
 	ar.progress_tracking_seconds = 1.1
 	V2Ledger.checkpoint(data,ar)
 	check(Progression.total(data) == 1501 and is_equal_approx(float(data.progression.tracking_seconds),1.1),"tracking retained fraction")
+	check(data.progression.achievements.has("tracking_1"),"first tracking achievement awarded")
 	V2Ledger.finish(data,ar,"終了")
 	var grenade := record("grenade",4,3)
 	V2Ledger.finish(data,grenade,"終了")
@@ -153,6 +154,17 @@ func _init()->void:
 	check(migrated_file.credits == "991" and migrated_file.settings.sensitivity == 3.5,"old file credit/settings retained")
 	check(Progression.pending_notifications(migrated_file).is_empty(),"old file notifications silent")
 	check(Progression.total(V2Save.load_data()) == 11,"old file migration only once")
+	var old_tracking := V2Save.defaults()
+	old_tracking.credits = "27"
+	old_tracking.progression.tracking_seconds = 30.2
+	old_tracking.progression.total = 30
+	check(V2Save.save_data(old_tracking),"write old tracking fixture")
+	var restored_tracking := V2Save.load_data()
+	for seconds in [1,5,15,30]:
+		var id := "tracking_%d" % seconds
+		check(restored_tracking.progression.achievements.has(id) and id in restored_tracking.progression.seen,"restore tracking milestone silently " + id)
+	check(restored_tracking.credits == "27" and Progression.pending_notifications(restored_tracking).is_empty(),"restoration gives no credits or toasts")
+	check(V2Save.load_data().progression == restored_tracking.progression,"restored achievements persisted once")
 	var old_duplicate := record("old-file",0,11)
 	V2Ledger.finish(migrated_file,old_duplicate,"終了")
 	check(Progression.total(migrated_file) == 11,"history ID guard without settled array")

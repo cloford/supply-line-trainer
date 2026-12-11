@@ -964,14 +964,20 @@ func _fire_shot()->void:
 		if training_weapon!=1:streak=0
 		return
 	var idx:=int(hit.index);stats.hits=int(stats.hits)+1;var precision:float=hit.precision;var gained:=0.0
+	var special_feedback := false
 	if training_weapon==0:
-		gained=45.0;stats.base_points=float(stats.base_points)+gained;var center:=45.0*precision;var reaction:=training_elapsed-target_spawn_times[idx];var speed:=12.0*clampf(1.0-reaction/2.5,0.0,1.0);streak=streak+1 if training_elapsed-last_success_time<4.0 else 1;var streak_points:=minf(8.0,float(streak-1)*1.5);stats.center_bonus=float(stats.center_bonus)+center;stats.speed_bonus=float(stats.speed_bonus)+speed;stats.streak_bonus=float(stats.streak_bonus)+streak_points;gained+=center+speed+streak_points;last_success_time=training_elapsed;stats.kills=int(stats.kills)+1;_relocate_target(idx)
+		gained=45.0;stats.base_points=float(stats.base_points)+gained;var center:=45.0*precision;var reaction:=training_elapsed-target_spawn_times[idx];var speed:=12.0*clampf(1.0-reaction/2.5,0.0,1.0);streak=streak+1 if training_elapsed-last_success_time<4.0 else 1;var streak_points:=minf(8.0,float(streak-1)*1.5);stats.center_bonus=float(stats.center_bonus)+center;stats.speed_bonus=float(stats.speed_bonus)+speed;stats.streak_bonus=float(stats.streak_bonus)+streak_points;gained+=center+speed+streak_points;last_success_time=training_elapsed;stats.kills=int(stats.kills)+1
+		special_feedback = _handgun_bonus(idx,before)
+		_relocate_target(idx)
 	elif training_weapon==2:
 		gained=15.0;stats.base_points=float(stats.base_points)+gained;var center:=15.0*precision;target_precisions[idx]+=precision;stats.center_bonus=float(stats.center_bonus)+center;gained+=center;target_progress[idx]+=1
 		if target_progress[idx]>=3:
 			stats.base_points=float(stats.base_points)+20.0;var kill_center:=20.0*target_precisions[idx]/3.0;stats.center_bonus=float(stats.center_bonus)+kill_center;gained+=20.0+kill_center;var switch_time:=training_elapsed-last_success_time;var speed:=10.0*clampf(1.0-switch_time/2.2,0.0,1.0) if last_success_time>=0 else 0.0;streak=streak+1 if switch_time<4.0 else 1;var streak_points:=minf(6.0,float(streak-1));stats.speed_bonus=float(stats.speed_bonus)+speed;stats.streak_bonus=float(stats.streak_bonus)+streak_points;gained+=speed+streak_points;last_success_time=training_elapsed;stats.kills=int(stats.kills)+1;_relocate_target(idx)
 	_play_hit_sound(int(floor(auto_streak_time)) if training_weapon==1 else streak,precision>=0.8)
-	if training_weapon!=1:_add_point_feedback(before,true)
+	if training_weapon!=1 and not special_feedback:_add_point_feedback(before,true)
+
+func _handgun_bonus(_index:int,_before:Dictionary)->bool:
+	return false
 
 func _add_point_feedback(before:Dictionary,display:bool)->void:
 	var after:=_training_result()

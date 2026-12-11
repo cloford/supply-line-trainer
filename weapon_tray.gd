@@ -9,6 +9,8 @@ var edit_button: Button
 var stop_button: Button
 var progress_label: Label
 var _tween: Tween
+var _guide_tween: Tween
+var _guide_styles: Dictionary = {}
 const WIDTH := 350.0
 
 func build(g) -> void:
@@ -84,6 +86,7 @@ func build(g) -> void:
 func present(open: bool, animate: bool = true) -> void:
 	if _tween and _tween.is_running(): _tween.kill()
 	if open: show()
+	else: _clear_assault_guide()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP if open else Control.MOUSE_FILTER_IGNORE
 	for button in weapon_buttons + [edit_button, measure_button, stop_button]:
 		button.mouse_filter = Control.MOUSE_FILTER_STOP if open else Control.MOUSE_FILTER_IGNORE
@@ -98,6 +101,27 @@ func present(open: bool, animate: bool = true) -> void:
 		panel.offset_left = destination
 		panel.offset_right = destination + WIDTH
 		visible = open
+
+func show_assault_guide() -> void:
+	var row := weapon_buttons[1]
+	for state in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
+		var original := row.get_theme_stylebox(state)
+		var highlight := original.duplicate() as StyleBoxFlat
+		_guide_styles[state] = original
+		highlight.bg_color = Color("384438")
+		highlight.border_color = Color("ffe29a")
+		highlight.set_border_width_all(2)
+		row.add_theme_stylebox_override(state, highlight)
+	_guide_tween = create_tween()
+	_guide_tween.tween_interval(2.0)
+	_guide_tween.tween_callback(_clear_assault_guide)
+
+func _clear_assault_guide() -> void:
+	if _guide_tween and _guide_tween.is_running():
+		_guide_tween.kill()
+	for state in _guide_styles:
+		weapon_buttons[1].add_theme_stylebox_override(state, _guide_styles[state])
+	_guide_styles.clear()
 
 func refresh(data: Dictionary, training_weapon: int, training_measurement: bool = false) -> void:
 	if not is_node_ready():

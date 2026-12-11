@@ -62,6 +62,9 @@ var reset_error:Label
 var reset_thread:Thread
 var switch_in_progress := false
 var credit_feedback_amount := 0
+var rare_rng := RandomNumberGenerator.new()
+var rare_feedback:Label
+var rare_feedback_remaining := 0.0
 var tab_error:Label
 var tab_hint:Label
 var auto_apply_update_check:CheckBox
@@ -118,6 +121,17 @@ func _build_ui()->void:
 	extra_result.hide()
 	_build_busy_panel()
 	_build_session_controls()
+	rare_feedback = V2Interface.label(hud, "", 24)
+	rare_feedback.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	rare_feedback.offset_left = 24
+	rare_feedback.offset_right = 460
+	rare_feedback.offset_top = -104
+	rare_feedback.offset_bottom = -62
+	rare_feedback.add_theme_color_override("font_color", Color("ffe29a"))
+	rare_feedback.add_theme_color_override("font_outline_color", Color("182331"))
+	rare_feedback.add_theme_constant_override("outline_size", 5)
+	rare_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rare_feedback.hide()
 
 func _build_busy_panel()->void:
 	busy_panel = ColorRect.new()
@@ -815,6 +829,7 @@ func _open_tab()->void:
 	tab_error.hide()
 	tab_panel.present(true)
 	if not bool(data.get("tab_guide_seen", false)):
+		tab_panel.show_assault_guide()
 		data.tab_guide_seen = true
 		tab_hint.hide()
 		_request_progress_save()
@@ -1141,6 +1156,8 @@ func _start_training()->void:
 	intro_session = boot_launching
 	training_risk = TargetScoring.safe_risk(data.get("target_risk",TargetScoring.DEFAULT_RISK))
 	credit_feedback_amount = 0
+	rare_feedback_remaining = 0.0
+	rare_feedback.hide()
 	phase_shoot_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	intro_first_spawn = intro_session
 	iris_intro.clear()
@@ -1223,7 +1240,71 @@ func _relocate_target(index:int)->void:
 		_play_spawn(index)
 		return
 	_relocate_target_actual(index)
+	if training_weapon == 0 and not training_measurement and not intro_session:
+		_set_rare_target(targets[index], _rare_roll(rare_rng.randf()))
 	_play_spawn(index)
+
+static func _rare_roll(value:float)->bool:
+	return value < 0.1
+
+func _set_rare_target(target:StaticBody3D, rare:bool)->void:
+	if rare == target.has_meta("normal_material"):
+		return
+	var sphere := target.get_child(0) as MeshInstance3D
+	if rare:
+		target.set_meta("normal_material", sphere.material_override)
+		sphere.material_override = _material(Color("ffc445"))
+		var ring := _rare_ring((sphere.mesh as SphereMesh).radius * 1.17)
+		ring.name = "RareRing"
+		target.add_child(ring)
+	else:
+		sphere.material_override = target.get_meta("normal_material")
+		target.remove_meta("normal_material")
+		var ring := target.get_node("RareRing")
+		target.remove_child(ring)
+		ring.queue_free()
+
+func _rare_ring(radius:float)->MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = radius * 0.93
+	torus.outer_radius = radius
+	ring.mesh = torus
+	ring.rotation_degrees.x = 90.0
+	var material := _material(Color("fff0a3"))
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = material
+	return ring
+
+func _handgun_bonus(index:int, before:Dictionary)->bool:
+	if training_measurement or not targets[index].has_meta("normal_material"):
+		return false
+	# Use the same rounded marginal gain as an ordinary hit, including carried fractions.
+	var ordinary := maxi(0,int(_training_result().score)-int(before.score))
+	stats.rare_bonus = int(stats.get("rare_bonus",0)) + ordinary * 9
+	rare_feedback.text = "レア標的 ×10　+%d" % (ordinary * 10)
+	rare_feedback_remaining = 1.6
+	rare_feedback.show()
+	_spawn_rare_hit(targets[index])
+	return true
+
+func _spawn_rare_hit(target:StaticBody3D)->void:
+	var effect := Node3D.new()
+	world.add_child(effect)
+	effect.global_position = target.global_position
+	effect.global_basis = camera.global_basis
+	var radius := (target.get_child(2).shape as SphereShape3D).radius
+	var full_effect := bool(data.settings.get("effects_enabled",true))
+	effect.add_child(_rare_ring(radius * (1.7 if full_effect else 1.1)))
+	if full_effect:
+		for index in 8:
+			var angle := TAU * float(index) / 8.0
+			var particle := _sphere(radius * 0.065, Color("ffd375"))
+			particle.position = Vector3(cos(angle),sin(angle),0.0) * radius * 1.35
+			effect.add_child(particle)
+	blast_effects.append({"node":effect, "remaining":0.24 if full_effect else 0.12})
+	while blast_effects.size() > TrainingExtras.MAX_EFFECTS:
+		blast_effects.pop_front().node.queue_free()
 
 func _play_spawn(index:int)->void:
 	if intro_session and index != 0:return
@@ -1516,6 +1597,8 @@ func _process(delta:float)->void:
 	if is_instance_valid(trajectory):
 		trajectory.visible = mode == Mode.TRAINING
 	if mode == Mode.TRAINING:
+		rare_feedback_remaining = maxf(0.0,rare_feedback_remaining-delta)
+		rare_feedback.visible = rare_feedback_remaining > 0.0
 		for index in range(blast_effects.size() - 1, -1, -1):
 			blast_effects[index].remaining -= minf(delta, 0.25)
 			if float(blast_effects[index].remaining) <= 0.0:
@@ -1641,6 +1724,8 @@ func _session_record()->Dictionary:
 	record.progress_kills = int(stats.get("kills", 0))
 	record.progress_tracking_seconds = float(stats.get("track_time", 0.0))
 	record.progress_measurement = training_measurement
+	if int(stats.get("rare_bonus",0)) > 0:
+		record.rare_bonus = int(stats.rare_bonus)
 	record.scoring_version = Balance.SCORING_VERSION if training_measurement or training_weapon == 4 else TargetScoring.VERSION
 	record.target_risk = training_risk if not training_measurement and training_weapon != 4 else null
 	if training_weapon >= 3:

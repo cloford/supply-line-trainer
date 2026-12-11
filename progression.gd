@@ -5,6 +5,7 @@ const THRESHOLDS := [0,10,100,500,1500]
 const WEAPON_IDS := ["handgun","auto_rifle","burst_rifle","marksman_rifle","grenade_launcher"]
 const WEAPON_NAMES := ["ハンドガン","アサルトライフル","バーストライフル","マークスマンライフル","グレネードランチャー"]
 const MEASUREMENT_THRESHOLD := 100
+const TRACKING_MILESTONES := [1,5,15,30]
 
 static func measurement_unlocked(data:Dictionary)->bool:
 	if total(data) >= MEASUREMENT_THRESHOLD:return true
@@ -32,6 +33,8 @@ static func definitions()->Array:
 	var result:Array = [{"id":"first_kill","threshold":1,"name":"はじめの一発","description":"最初の標的を撃破した","kind":"kill"},{"id":"five_progress","threshold":5,"name":"次の一歩","description":"撃破・追従達成が累計5に到達した","kind":"total"}]
 	for weapon in range(1,5):
 		result.append({"id":"unlock_" + WEAPON_IDS[weapon],"threshold":THRESHOLDS[weapon],"name":WEAPON_NAMES[weapon] + "解放","description":"新しい武器で練習できる","kind":"weapon","weapon":weapon})
+	for seconds in TRACKING_MILESTONES:
+		result.append({"id":"tracking_%d" % seconds,"threshold":seconds,"name":"初めての追従" if seconds == 1 else "追従%d秒" % seconds,"description":"有効追従が累計%d秒に到達した" % seconds,"kind":"tracking"})
 	return result
 
 static func valid(value:Variant)->bool:
@@ -127,10 +130,25 @@ static func _evaluate(data:Dictionary, silent:bool = false)->void:
 	state.total = int(state.kills) + int(floor(float(state.tracking_seconds) + 0.000000001))
 	for item in definitions():
 		var achieved:bool = int(state.kills) >= int(item.threshold) if item.kind == "kill" else (unlocked(data,int(item.weapon)) if item.kind == "weapon" else total(data) >= int(item.threshold))
-		if achieved and not state.achievements.has(item.id):
-			state.achievements[item.id] = Time.get_datetime_string_from_system(true)
-			if silent:
-				mark_seen(data,item.id)
+		if item.kind == "tracking":
+			achieved = float(state.tracking_seconds) + 0.000000001 >= float(item.threshold)
+		if achieved:
+			_award(data, item.id, silent)
+
+static func _award(data:Dictionary, id:String, silent:bool)->bool:
+	if data.progression.achievements.has(id):
+		return false
+	data.progression.achievements[id] = Time.get_datetime_string_from_system(true)
+	if silent:
+		mark_seen(data, id)
+	return true
+
+static func restore_tracking_achievements(data:Dictionary)->bool:
+	var changed := false
+	for seconds in TRACKING_MILESTONES:
+		if float(data.progression.tracking_seconds) + 0.000000001 >= float(seconds):
+			changed = _award(data, "tracking_%d" % seconds, true) or changed
+	return changed
 
 # 累計入力のみ。ARの撃破と追従を重ねない。測定は有効確定時にprevious={}で呼ぶ。
 static func apply_record(data:Dictionary, record:Dictionary, previous:Dictionary = {})->void:

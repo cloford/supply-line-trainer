@@ -121,6 +121,7 @@ func check_ui_edits()->void:
 	Input.parse_input_event(tab)
 	await frames()
 	check(root.gui_get_focus_owner() != game.sensitivity_edit, "settings Tab was swallowed")
+	check(not game.data.tab_guide_seen, "settings Tab consumed the range guide")
 	tab = tab.duplicate()
 	tab.pressed = false
 	Input.parse_input_event(tab)
@@ -172,11 +173,15 @@ func check_ui_edits()->void:
 	Input.parse_input_event(tab)
 	await frames()
 	check(game.interaction == game.Interaction.TAB and game.data.tab_guide_seen, "early Tab did not open or mark guide seen")
+	check(not game.tab_panel._guide_styles.is_empty() and not Progression.unlocked(game.data,1), "locked assault guide missing")
+	await create_timer(0.25).timeout
+	await capture("first-tab-highlight")
 	tab = tab.duplicate()
 	tab.echo = true
 	Input.parse_input_event(tab)
 	check(game.interaction == game.Interaction.TAB, "Tab repeat toggled panel")
 	game._open_target_editor()
+	check(game.tab_panel._guide_styles.is_empty(), "closing tray left the assault highlight")
 	tab = tab.duplicate()
 	tab.echo = false
 	tab.pressed = false
@@ -185,10 +190,74 @@ func check_ui_edits()->void:
 	check(game.interaction == game.Interaction.TARGET_EDIT, "Tab release closed editor")
 	game._cancel_target_edit()
 	check(game.interaction == game.Interaction.NONE and game.mode == game.Mode.TRAINING, "editor did not resume after Tab release")
+	check(V2Save.save_data(game.data), "persist the first Tab guide")
+	game.data = V2Save.load_data()
+	game._open_tab()
+	check(game.tab_panel._guide_styles.is_empty(), "reloaded guide highlighted a second time")
 	await game._finish_training(false)
 	game.data = V2Save.defaults()
 	game.combat.set_data(game.data)
 	game._show_prep()
+
+func check_rare_targets()->void:
+	check(game._rare_roll(0.0) and game._rare_roll(0.099999) and not game._rare_roll(0.10) and not game._rare_roll(1.0), "rare roll boundary")
+	var seeded := RandomNumberGenerator.new()
+	var seed_value := 0
+	while true:
+		seeded.seed = seed_value
+		if seeded.randf() < 0.1 and seeded.randf() >= 0.1:
+			break
+		seed_value += 1
+	game.rare_rng.seed = seed_value
+	begin(0)
+	var target:StaticBody3D = game.targets[0]
+	check(target.has_node("RareRing"), "first forced rare spawn missing")
+	var position := target.position
+	var rng_state:int = game.rare_rng.state
+	game.camera.look_at(game.camera.global_position + Vector3.BACK)
+	await physics_frame
+	await physics_frame
+	game._fire_shot()
+	check(game.stats.hits == 0 and target.position == position and game.rare_rng.state == rng_state, "miss rerolled rare target")
+	game._open_pause()
+	game._resume_pause()
+	game._open_tab()
+	game._close_tab()
+	check(target.has_node("RareRing") and game.rare_rng.state == rng_state, "pause or Tab rerolled rare target")
+	await create_timer(0.25).timeout
+	game.mouse_blocked = false
+	game.fire_cooldown = 0.0
+	await aim()
+	await capture("rare-target")
+	game._fire_shot()
+	var ordinary_stats:Dictionary = game.stats.duplicate()
+	ordinary_stats.erase("rare_bonus")
+	var ordinary:int = TargetScoring.score(0,0,ordinary_stats,game.session_fraction).score
+	var result:Dictionary = game._training_result()
+	check(ordinary > 0 and result.score == ordinary * 10 and game.stats.rare_bonus == ordinary * 9, "rare hit did not multiply exactly once")
+	check(game.rare_feedback.visible and game.rare_feedback.text.contains("+%d" % result.score), "rare total not visible")
+	check(not target.has_node("RareRing") and game.stats.kills == 1, "rare state carried into the ordinary target")
+	game._update_hud()
+	await capture("rare-hit")
+	var recovered:Dictionary = game.data.duplicate(true)
+	var active:Dictionary = recovered.active_training.duplicate(true)
+	check(active.rare_bonus == ordinary * 9 and active.credits == result.score, "rare checkpoint differs from score")
+	check(V2Save.save_data(recovered), "persist rare checkpoint")
+	recovered = V2Save.load_data()
+	check(recovered.training_history[0].credits == result.score and int(recovered.credits) == result.score, "checkpoint recovery lost rare points")
+	V2Ledger.finish(recovered,active,"終了")
+	check(int(recovered.credits) == result.score and recovered.training_history.size() == 1, "recovered rare shot paid twice")
+	await game._finish_training(false)
+	check(int(game.data.credits) == result.score and game.data.training_history[0].score == result.score, "early finish lost rare points")
+	var one_hundred := {"base_points":100.0/(float(Balance.POINT_WEIGHTS[0])*float(Balance.DIFFICULTY[0].reward)), "rare_bonus":900}
+	check(TargetScoring.score(0,0,one_hundred,0.0).score == 1000, "100 ordinary points plus the rare bonus should equal 1000")
+	game.rare_rng.seed = seed_value
+	rng_state = game.rare_rng.state
+	begin(0,true)
+	check(not game.targets[0].has_node("RareRing") and game.rare_rng.state == rng_state and not game.rare_feedback.visible, "measurement inherited rare target")
+	await game._finish_training(false)
+	game.data = V2Save.defaults()
+	game.combat.set_data(game.data)
 
 func _run()->void:
 	if OS.get_environment("SLT_TEST_DATA") != "1":
@@ -209,6 +278,7 @@ func _run()->void:
 	game.data.settings.shot_sound = 3
 	game.data.settings.hit_sound = 3
 	await check_ui_edits()
+	await check_rare_targets()
 	check(Progression.total(game.data) == 0 and Progression.unlocked(game.data,0) and not Progression.unlocked(game.data,1), "new game locks wrong")
 	check(game.slot_buttons.size() == 3 and game.data.profiles.size() == 3, "army slots expanded")
 	await capture("01-first-preparation")
@@ -312,6 +382,11 @@ func _run()->void:
 	game.training_elapsed = 1.0
 	Input.action_press("shoot")
 	game._process_weapon(0.4)
+	game.camera.look_at(game.camera.global_position + Vector3.BACK)
+	await physics_frame
+	await physics_frame
+	game._process_weapon(2.0)
+	check(is_equal_approx(game.stats.track_time,0.4), "tracking credited held misses")
 	Input.action_release("shoot")
 	game._finish_training(false)
 	check(Progression.total(game.data) == before, "AR fractional progress counted early")
@@ -320,6 +395,11 @@ func _run()->void:
 	game.training_elapsed = 1.0
 	Input.action_press("shoot")
 	game._process_weapon(0.6)
+	game._maybe_progress_checkpoint()
+	check(game.data.progression.achievements.has("tracking_1"), "tracking milestone not awarded in practice")
+	var tracking_count := Progression.pending_notifications(game.data).size()
+	game._maybe_progress_checkpoint()
+	check(Progression.pending_notifications(game.data).size() == tracking_count, "tracking checkpoint duplicated notification")
 	Input.action_release("shoot")
 	game._finish_training(false)
 	check(Progression.total(game.data) == before + 1, "AR fraction not carried across sessions")

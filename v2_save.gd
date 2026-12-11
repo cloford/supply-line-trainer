@@ -174,8 +174,9 @@ static func load_data()->Dictionary:
 		data.settings = validate_settings(data.settings)
 		data.training_history.resize(mini(data.training_history.size(),V2Rules.HISTORY_LIMIT))
 		var migrated := Progression.migrate(data)
+		var tracking_restored := Progression.restore_tracking_achievements(data)
 		var recovered := V2Ledger.recover(data)
-		if (migrated or recovered) and not save_data(data):
+		if (migrated or tracking_restored or recovered) and not save_data(data):
 			return _failure("中断記録の確定保存に失敗しました。" + last_error)
 		return data
 	var data := defaults()
