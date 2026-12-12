@@ -49,6 +49,7 @@ func _run()->void:
 	Progression.apply_record(game.data,{"weapon":0,"progress_kills":1500})
 	game.data.settings.shot_sound = 3
 	game.data.settings.hit_sound = 3
+	game.data.marker_equipped = true
 	for weapon in 5:
 		game._show_prep()
 		game.selected_weapon = weapon
@@ -57,8 +58,6 @@ func _run()->void:
 		game.mode = game.Mode.TRAINING
 		game.mouse_blocked = false
 		game.training_elapsed = 0.5
-		if weapon == 0:
-			game._set_rare_target(game.targets[0],false)
 		game.camera.look_at(game.targets[0].global_position)
 		var before:Dictionary = game._training_result()
 		if weapon == 1:
@@ -72,33 +71,19 @@ func _run()->void:
 			game._explode(projectile,{"position":game.targets[0].global_position,"direct_index":0})
 		else:game._fire_shot()
 		var after:Dictionary = game._training_result()
-		check(after.score > before.score and game.credit_feedback_amount == after.score-before.score,"actual feedback conserved weapon "+str(weapon))
-		check(game.hit_flash == 1.8,"feedback doubled weapon "+str(weapon))
+		check(after.score > before.score and game.score_popups.back().text == "+%d" % (after.score-before.score),"actual feedback conserved weapon "+str(weapon))
+		check(game.hit_label.text == "","no duplicate HUD feedback "+str(weapon))
 		game.stats.base_points += 20.0
 		game._add_point_feedback(after,false)
-		check(game.credit_feedback_amount == game._training_result().score-before.score,"continuous feedback aggregates exact award")
+		check(game.score_popups.back().text == "+%d" % (game._training_result().score-after.score) if weapon != 1 else game.tracking_popup.text == "+%d" % (game._training_result().score-before.score),"continuous feedback aggregates exact award")
 		if weapon != 4:
 			check(game._session_record().scoring_version == TargetScoring.VERSION,"new scoring record version")
 			check(is_equal_approx(game._preview_target_points(1.0,game.training_risk),game._preview_target_points(0.0,game.training_risk)*TargetScoring.reward_factor(1.0)/TargetScoring.reward_factor(0.0)),"preview same curve")
 		await game._finish_training(false)
-	# 測定は自由練習の編集値によらず、旧固定配点/生のqで動く。
-	for risk in [0.0,1.0]:
-		game.data.target_risk = risk
-		game.selected_weapon = 0
-		game.selected_measurement = true
-		game._start_training()
-		game.mode = game.Mode.TRAINING
-		game.training_elapsed = 0.2
-		game.mouse_blocked = false
-		game.camera.look_at(game.targets[0].global_position)
-		game._fire_shot()
-		var expected := Balance.score_and_reward(0,1,game.stats,0,0,game.training_elapsed,game.session_fraction)
-		check(game.training_measurement and game._training_result() == expected and game._ray_hit().get("precision",0.0) <= 1.0,"measurement fixed scoring and precision")
-		check(game._session_record().scoring_version == Balance.SCORING_VERSION and game.measurement.record.shot_count == 1,"measurement facts/version preserved")
-		await game._finish_training(false)
+	# 旧測定は履歴専用。現役の五武器の得点をここで検証する。
 	game.queue_free()
 	for frame in 3:await process_frame
-	if failures.is_empty():print("SCORING_REGRESSION_OK checks=",checks," curve, center totals, actual five-mode feedback, fixed measurement");quit(0)
+	if failures.is_empty():print("SCORING_REGRESSION_OK checks=",checks," curve, center totals, actual five-mode feedback");quit(0)
 	else:
 		for message in failures:push_error(message)
 		quit(1)

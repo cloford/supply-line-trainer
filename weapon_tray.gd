@@ -3,9 +3,9 @@ extends Control
 
 var panel: PanelContainer
 var weapon_buttons: Array[Button] = []
-var measure_button: Button
 var error_label: Label
 var edit_button: Button
+var marker_button: Button
 var stop_button: Button
 var progress_label: Label
 var _tween: Tween
@@ -64,15 +64,15 @@ func build(g) -> void:
 	edit_button.text = "ターゲット編集"
 	edit_button.pressed.connect(g._open_target_editor)
 	actions.add_child(edit_button)
-	measure_button = Button.new()
-	measure_button.text = "兵士作成（60秒測定）"
-	measure_button.pressed.connect(g._tab_start_measurement)
-	actions.add_child(measure_button)
+	marker_button = Button.new()
+	marker_button.text = "標的装備：中心マーカー"
+	marker_button.pressed.connect(g._toggle_marker)
+	actions.add_child(marker_button)
 	stop_button = Button.new()
 	stop_button.text = "練習終了"
 	stop_button.pressed.connect(g._tab_stop)
 	actions.add_child(stop_button)
-	for button in [edit_button, measure_button, stop_button]:
+	for button in [edit_button, marker_button, stop_button]:
 		button.custom_minimum_size.y = 40.0
 		button.focus_mode = Control.FOCUS_NONE
 	error_label = Label.new()
@@ -88,7 +88,7 @@ func present(open: bool, animate: bool = true) -> void:
 	if open: show()
 	else: _clear_assault_guide()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP if open else Control.MOUSE_FILTER_IGNORE
-	for button in weapon_buttons + [edit_button, measure_button, stop_button]:
+	for button in weapon_buttons + [edit_button, marker_button, stop_button]:
 		button.mouse_filter = Control.MOUSE_FILTER_STOP if open else Control.MOUSE_FILTER_IGNORE
 	var destination := -WIDTH if open else 0.0
 	if animate:
@@ -128,7 +128,12 @@ func refresh(data: Dictionary, training_weapon: int, training_measurement: bool 
 		call_deferred("refresh", data, training_weapon, training_measurement)
 		return
 	var progression := Progression.total(data)
-	progress_label.text = "累計達成 %d" % progression
+	var next_weapon := -1
+	for candidate in 5:
+		if not Progression.unlocked(data,candidate):
+			next_weapon = candidate
+			break
+	progress_label.text = "武器：%s" % ("すべて解放" if next_weapon < 0 else "次の武器まであと%d" % maxi(0,Progression.THRESHOLDS[next_weapon]-progression))
 	for weapon in 5:
 		var unlocked := Progression.unlocked(data, weapon)
 		var button := weapon_buttons[weapon]
@@ -137,12 +142,15 @@ func refresh(data: Dictionary, training_weapon: int, training_measurement: bool 
 		V2Interface.set_weapon_button(button, weapon, unlocked, selected, title)
 		if not unlocked:
 			var threshold: int = Progression.THRESHOLDS[weapon]
-			button.text = "???\n累計 %d達成・あと %d" % [threshold, maxi(0, threshold - progression)]
+			button.text = "???\n次の武器まであと %d" % maxi(0, threshold - progression)
 		button.disabled = not unlocked
 		button.set_pressed_no_signal(selected)
 		button.tooltip_text = button.text
-	measure_button.disabled = training_weapon >= 3 or not Progression.measurement_unlocked(data)
 	edit_button.disabled = training_measurement or training_weapon == 4
+	var marker_owned := bool(CollectionRewards.model(data).marker_owned)
+	marker_button.disabled = training_measurement or not marker_owned or training_weapon == 4
+	var marker_action := "未所持" if not marker_owned else "解除" if bool(data.get("marker_equipped", false)) else "装着"
+	marker_button.text = "標的装備：中心マーカー　%s" % marker_action
 
 func set_error(message: String) -> void:
 	error_label.text = message

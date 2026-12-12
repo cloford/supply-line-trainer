@@ -365,7 +365,7 @@ func _sync_navigation()->void:
 	navigation.visible=mode in [Mode.PREP,Mode.ARMY,Mode.RECORDS] and not training_in_army and (not info_panel or not info_panel.visible)
 	for index in navigation_buttons.size():
 		var selected:bool=mode==[Mode.PREP,Mode.ARMY,Mode.RECORDS][index]
-		navigation_buttons[index].text=("✓ " if selected else "")+["メイン画面","部隊","記録"][index]
+		navigation_buttons[index].text=("✓ " if selected else "")+["メイン画面","コレクション","記録"][index]
 		navigation_buttons[index].set_pressed_no_signal(selected)
 
 func _build_info_panel()->void:
@@ -478,7 +478,7 @@ func _build_pause_panel()->Control:
 	pause_menu=VBoxContainer.new();pause_menu.add_theme_constant_override("separation",12);outer.add_child(pause_menu)
 	var pt:=_label("一時停止",28);pt.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;pause_menu.add_child(pt)
 	var resume:=Button.new();resume.text="練習を再開";resume.theme_type_variation="PrimaryButton";resume.custom_minimum_size.y=52;resume.pressed.connect(_resume_pause);pause_menu.add_child(resume)
-	for spec in [["練習条件を変更",_open_condition_picker],["部隊へ",_visit_army]]:
+	for spec in [["練習条件を変更",_open_condition_picker]]:
 		var button:=Button.new();button.text=spec[0];button.pressed.connect(spec[1]);pause_menu.add_child(button)
 	pause_warning=_label("",14);pause_warning.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;pause_menu.add_child(pause_warning);pause_warning.hide()
 	var settings_button:=Button.new();settings_button.text="設定";settings_button.custom_minimum_size.y=52;settings_button.pressed.connect(_open_settings_page);pause_menu.add_child(settings_button)
@@ -876,7 +876,7 @@ func _spawn_targets()->void:
 		var mesh:=MeshInstance3D.new(); var sphere:=SphereMesh.new(); sphere.radius=float(Balance.DIFFICULTY[training_difficulty].radius); sphere.height=sphere.radius*2.0; mesh.mesh=sphere; mesh.material_override=_material(Color("58edff") if training_weapon!=2 else Color("ffb84a")); body.add_child(mesh)
 		var ring:=MeshInstance3D.new(); var torus:=TorusMesh.new(); torus.inner_radius=sphere.radius*0.48; torus.outer_radius=sphere.radius*0.62; ring.mesh=torus; ring.rotation_degrees.x=90; ring.material_override=_material(Color("ffffff")); body.add_child(ring)
 		var shape:=CollisionShape3D.new(); var ss:=SphereShape3D.new(); ss.radius=sphere.radius; shape.shape=ss; body.add_child(shape)
-		var marker:=MeshInstance3D.new();marker.name="CenterMark";var dot:=SphereMesh.new();dot.radius=sphere.radius*0.12;dot.height=dot.radius*2;marker.mesh=dot;marker.material_override=_material(Color("ff395c"));marker.position=Vector3(0,0,sphere.radius*1.015);body.add_child(marker)
+		var marker:=MeshInstance3D.new();marker.name="CenterMark";var dot:=SphereMesh.new();dot.radius=sphere.radius*0.12;dot.height=dot.radius*2;marker.mesh=dot;marker.material_override=_material(Color("ff395c"));marker.position=Vector3(0,0,sphere.radius*1.015);body.add_child(marker);marker.visible=bool(data.get("marker_equipped",false))
 		targets.append(body);target_progress.append(0);target_spawn_times.append(0.0);target_precisions.append(0.0)
 		if training_weapon==1:body.position=_auto_position(0.0)
 		else:_relocate_target(i)
@@ -972,6 +972,7 @@ func _process_weapon(delta:float)->void:
 		ShootingMetrics.tracking(shooting_metrics,float(hit.get("q",0.0)),delta)
 		if not hit.is_empty():
 			stats.track_time=float(stats.track_time)+delta;stats.base_points=float(stats.base_points)+100.0*delta;var precision:float=hit.precision;stats.center_bonus=float(stats.center_bonus)+100.0*delta*precision;auto_streak_time+=delta;stats.streak_bonus=float(stats.streak_bonus)+(5.0*delta if auto_streak_time>1.0 else 0.0)
+			_set_score_hit_position(hit.get("position",targets[int(hit.index)].global_position))
 			_add_point_feedback(before,point_display_timer<=0)
 		else:auto_streak_time=maxf(0,auto_streak_time-delta*2.0)
 		if fire_cooldown<=0: _fire_shot(); fire_cooldown=0.1
@@ -988,18 +989,21 @@ func _fire_shot()->void:
 	if hit.is_empty():
 		if training_weapon!=1:streak=0
 		return
+	_set_score_hit_position(hit.get("position",targets[int(hit.index)].global_position))
 	var idx:=int(hit.index);stats.hits=int(stats.hits)+1;var precision:float=hit.precision;var gained:=0.0
-	var special_feedback := false
 	if training_weapon==0:
 		gained=45.0;stats.base_points=float(stats.base_points)+gained;var center:=45.0*precision;var reaction:=training_elapsed-target_spawn_times[idx];var speed:=12.0*clampf(1.0-reaction/2.5,0.0,1.0);streak=streak+1 if training_elapsed-last_success_time<4.0 else 1;var streak_points:=minf(8.0,float(streak-1)*1.5);stats.center_bonus=float(stats.center_bonus)+center;stats.speed_bonus=float(stats.speed_bonus)+speed;stats.streak_bonus=float(stats.streak_bonus)+streak_points;gained+=center+speed+streak_points;last_success_time=training_elapsed;stats.kills=int(stats.kills)+1
-		special_feedback = _handgun_bonus(idx,before)
+		_handgun_bonus(idx,before)
 		_relocate_target(idx)
 	elif training_weapon==2:
 		gained=15.0;stats.base_points=float(stats.base_points)+gained;var center:=15.0*precision;target_precisions[idx]+=precision;stats.center_bonus=float(stats.center_bonus)+center;gained+=center;target_progress[idx]+=1
 		if target_progress[idx]>=3:
 			stats.base_points=float(stats.base_points)+20.0;var kill_center:=20.0*target_precisions[idx]/3.0;stats.center_bonus=float(stats.center_bonus)+kill_center;gained+=20.0+kill_center;var switch_time:=training_elapsed-last_success_time;var speed:=10.0*clampf(1.0-switch_time/2.2,0.0,1.0) if last_success_time>=0 else 0.0;streak=streak+1 if switch_time<4.0 else 1;var streak_points:=minf(6.0,float(streak-1));stats.speed_bonus=float(stats.speed_bonus)+speed;stats.streak_bonus=float(stats.streak_bonus)+streak_points;gained+=speed+streak_points;last_success_time=training_elapsed;stats.kills=int(stats.kills)+1;_relocate_target(idx)
 	_play_hit_sound(int(floor(auto_streak_time)) if training_weapon==1 else streak,precision>=0.8)
-	if training_weapon!=1 and not special_feedback:_add_point_feedback(before,true)
+	if training_weapon!=1:_add_point_feedback(before,true)
+
+func _set_score_hit_position(_position:Vector3)->void:
+	pass
 
 func _handgun_bonus(_index:int,_before:Dictionary)->bool:
 	return false
@@ -1024,7 +1028,7 @@ func _ray_hit()->Dictionary:
 	query.collision_mask=1
 	var hit:=get_viewport().world_3d.direct_space_state.intersect_ray(query)
 	if hit and hit.collider.has_meta("target_index"):
-		var idx:=int(hit.collider.get_meta("target_index"));var q:=Balance.center_quality(from,to-from,targets[idx].global_position,float(Balance.DIFFICULTY[training_difficulty].radius));return {"index":idx,"precision":pow(q,1.5),"q":q}
+		var idx:=int(hit.collider.get_meta("target_index"));var q:=Balance.center_quality(from,to-from,targets[idx].global_position,float(Balance.DIFFICULTY[training_difficulty].radius));return {"index":idx,"precision":pow(q,1.5) if bool(data.get("marker_equipped",false)) else 0.0,"q":q,"position":hit.position}
 	return {}
 func _ray_target_index()->int:
 	var hit:=_ray_hit();return -1 if hit.is_empty() else int(hit.index)
@@ -1035,6 +1039,7 @@ func _update_targets(delta:float)->void:
 		target_phase+=delta*float(Balance.DIFFICULTY[training_difficulty].speed)
 		targets[0].position=_auto_position(target_phase)
 	for target in targets:
+		target.get_node("CenterMark").visible=bool(data.get("marker_equipped",false))
 		target.get_node("CenterMark").position=(camera.global_position-target.global_position).normalized()*float(Balance.DIFFICULTY[training_difficulty].radius)*1.015
 
 func _training_result()->Dictionary:

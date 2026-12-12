@@ -89,16 +89,14 @@ static func build(g)->void:
 	g.goal_display_check.hide()
 	g.goal_notice_check.hide()
 	g.effects_check = CheckBox.new()
-	g.effects_check.text = "部隊・標的出現の音と強い演出"
+	g.effects_check.text = "標的出現の音と強い演出"
 	g.effects_check.toggled.connect(func(_value): g._settings_changed())
 	g.setting_sections[2].add_child(g.effects_check)
-	label(g.setting_sections[0], "60秒測定中の設定適用は現在の測定を途中終了し、新条件で測定を開始します。", 14)
 	g._build_navigation()
 	g._build_info_panel()
 	g._build_condition_picker()
 	g.condition_measure = CheckBox.new()
-	g.condition_measure.text = "60秒測定（難易度は固定）"
-	g.condition_measure.toggled.connect(func(_value): g._refresh_condition_picker())
+	g.condition_measure.hide()
 	g.condition_card.get_child(0).add_child(g.condition_measure)
 	var theme := TrainerTheme.create()
 	for control in g.ui.get_children():
@@ -123,9 +121,7 @@ static func _build_prep(g)->void:
 	content.add_child(modes)
 	g.free_button = button(modes, "自由練習 — 無制限", g._select_measurement.bind(false), true)
 	g.free_button.custom_minimum_size = Vector2(112, 92)
-	g.measure_button = button(modes, "兵士を作る — 60秒測定", g._select_measurement.bind(true), false)
-	g.measure_button.custom_minimum_size = Vector2(76, 64)
-	# The prep screen presents one large play action; the measurement entry lives in Tab.
+	# The prep screen presents one large play action.
 	modes.hide()
 	g.training_kind_info = label(content, "", 15)
 	g.training_kind_info.hide()
@@ -160,66 +156,7 @@ static func _build_prep(g)->void:
 
 static func _build_army(g)->void:
 	g.army_panel = page(g)
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 18)
-	margin(g.army_panel).add_child(columns)
-	var left_card = g._panel()
-	left_card.custom_minimum_size.x = 390
-	left_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_card.size_flags_stretch_ratio = 0.4
-	columns.add_child(left_card)
-	var left := column(left_card, 7)
-	g.army_title = label(left, "三人の遠征隊", 24)
-	g.supply_label = label(left, "", 17)
-	g.power_label = label(left, "", 15)
-	var slots := HBoxContainer.new()
-	left.add_child(slots)
-	for weapon in 3:
-		var control := button(slots, "", g._select_soldier.bind(weapon))
-		control.toggle_mode = true
-		g.slot_buttons.append(control)
-	g.profile_name = LineEdit.new()
-	g.profile_name.max_length = 24
-	g.profile_name.placeholder_text = "名前（任意）"
-	g.profile_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var naming := HBoxContainer.new()
-	left.add_child(naming)
-	naming.add_child(g.profile_name)
-	button(naming, "保存", g._save_name)
-	g.soldier_summary = label(left, "", 17)
-	g.soldier_flavor = label(left, "", 14)
-	g.armor_summary = label(left, "", 14)
-	g.protection_button = button(left, "", g._purchase_protection)
-	g.deployed_check = CheckBox.new()
-	g.deployed_check.text = "この固定枠から出撃（次区間で反映）"
-	g.deployed_check.toggled.connect(g._toggle_deployed)
-	left.add_child(g.deployed_check)
-	var extras := HBoxContainer.new()
-	left.add_child(extras)
-	button(extras, "プロフィール詳細", g._open_soldier_details)
-	g.revert_button = button(extras, "直前の採用へ戻す", g._revert_profile)
-	g.army_message = label(left, "", 14)
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_child(spacer)
-	var right := column(columns)
-	right.size_flags_stretch_ratio = 0.6
-	g.front_label = label(right, "", 20)
-	g.battle_summary = label(right, "", 15)
-	g.diorama = load("res://v2_diorama.gd").new()
-	g.diorama.custom_minimum_size = Vector2(520, 330)
-	g.diorama.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_child(g.diorama)
-	var actions := HBoxContainer.new()
-	right.add_child(actions)
-	g.retry_battle_button = button(actions, "無料で再挑戦", g._retry_battle, true)
-	g.retry_battle_button.custom_minimum_size = Vector2(72, 58)
-	g.continue_button = button(actions, "継続戦線へ進む", g._continue_battle)
-	label(right, "実戦：記録の発射リズム × 実測命中率。短期の命中率は毎回変わります。", 14)
-	g.army_resume = button(right, "同じ練習に戻る", g._resume_from_army, true)
-	g.army_resume.custom_minimum_size = Vector2(72, 58)
-	g.army_end = button(right, "この練習を終了して結果へ", g._finish_from_army, false)
-	g.army_end.custom_minimum_size = Vector2(64, 52)
+	g.army_panel.hide()
 
 static func _build_hud(g)->void:
 	g.hud = Control.new()
@@ -288,7 +225,8 @@ static func _build_result(g)->void:
 	g.replay_button = button(replay_actions, "記録を再生", g._restart_replay, false)
 	g.replay_button.custom_minimum_size = Vector2(68, 54)
 	g.skip_replay_button = button(replay_actions, "再現をスキップ", g._skip_replay)
-	g.trial_button = button(left, "兵士の試射：現在と候補を比較", g._start_trial)
+	g.trial_button = button(left, "", func(): pass)
+	g.trial_button.hide()
 	var right := column(columns)
 	g.result_detail = label(right, "", 15)
 	g.result_values = label(right, "", 20)
@@ -299,14 +237,15 @@ static func _build_result(g)->void:
 	g.result_wallet = label(right, "", 14)
 	button(right, "詳細・計算条件", g._open_v2_result_details)
 	g.result_flavor = label(body, "", 17)
-	g.adopt_button = button(body, "この記録を採用", g._adopt_result, true)
+	g.adopt_button = button(body, "", func(): pass)
+	g.adopt_button.hide()
 	g.adopt_button.custom_minimum_size.y = 64
 	g.result_message = label(body, "", 14)
 	var actions := HBoxContainer.new()
 	body.add_child(actions)
-	button(actions, "同じ条件でもう一度", g._retry_training, true)
-	button(actions, "自由練習・条件選択へ", g._show_prep)
-	button(actions, "部隊へ", g._show_army)
+	button(actions, "もう一度", g._retry_training, true)
+	button(actions, "メイン画面へ", g._show_prep)
+	button(actions, "コレクションを見る", g._open_equipment_catalog)
 	g.intention_option = OptionButton.new()
 	g.intention_option.add_item("指定なし")
 	g.intention_option.hide()

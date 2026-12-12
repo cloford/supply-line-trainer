@@ -73,16 +73,16 @@ func _async_checks() -> void:
 	check("最新公開版 v" + Updater.current_version() + " と同じです" == none.status and not none.ready, "same current release no update")
 	var current_version := Updater.current_version()
 	check(Updater.running_version_text()=="実行中 v"+current_version,"running version label must use project setting")
-	var patch_tag := "v0.2.10"
-	var patch_asset := {"name":"SupplyLineTrainer_Windows_v0.2.10.zip","browser_download_url":Updater.DOWNLOAD_PREFIX+patch_tag+"/SupplyLineTrainer_Windows_v0.2.10.zip","size":40000000,"digest":"sha256:"+"a".repeat(64)}
+	var patch_tag := "v0.2.12"
+	var patch_asset := {"name":"SupplyLineTrainer_Windows_v0.2.12.zip","browser_download_url":Updater.DOWNLOAD_PREFIX+patch_tag+"/SupplyLineTrainer_Windows_v0.2.12.zip","size":40000000,"digest":"sha256:"+"a".repeat(64)}
 	var newer_release := {"tag_name":patch_tag,"draft":false,"prerelease":false,"assets":[patch_asset]}
 	var update := await _transport_case(200,JSON.stringify(newer_release).to_utf8_buffer(),"check","",{})
-	check(update.status=="v0.2.10 が利用できます" and not update.ready and Updater.valid_asset(update.asset,patch_tag),"current build must select the future three-part archive")
+	check(update.status=="v0.2.12 が利用できます" and not update.ready and Updater.valid_asset(update.asset,patch_tag),"current build must select the future three-part archive")
 	var legacy_release := {"tag_name":"v0.25","draft":false,"prerelease":false,"assets":[]}
 	var legacy := await _transport_case(200,JSON.stringify(legacy_release).to_utf8_buffer(),"check","",{})
 	check("実行中の方が新しい" in legacy.status and legacy.asset.is_empty(),"current build must not select the old sequence")
-	ProjectSettings.set_setting("application/config/version","0.2.9")
-	check(Updater.running_version_text()=="実行中 v0.2.9","project version changed but label stayed fixed")
+	ProjectSettings.set_setting("application/config/version","0.2.12")
+	check(Updater.running_version_text()=="実行中 v0.2.12","project version changed but label stayed fixed")
 	var ahead := await _transport_case(200,JSON.stringify(latest).to_utf8_buffer(),"check","",{})
 	check("実行中の方が新しい" in ahead.status and not ahead.ready,"ahead build must not call older public release equal")
 	ProjectSettings.set_setting("application/config/version","invalid")

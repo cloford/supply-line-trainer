@@ -162,11 +162,17 @@ static func apply_record(data:Dictionary, record:Dictionary, previous:Dictionary
 	if weapon == 1:
 		var value:Variant = record.get("progress_tracking_seconds",0.0)
 		if _number(value):
-			data.progression.tracking_seconds += maxf(0.0,float(value)-float(previous.get("progress_tracking_seconds",0.0)))
+			var delta := maxf(0.0,float(value)-float(previous.get("progress_tracking_seconds",0.0)))
+			data.progression.tracking_seconds += delta
+			if data.has("collection_version") and not record.has("measurement"):
+				data.collection_tracking += delta
 	else:
 		var value:Variant = record.get("progress_kills",0)
 		if _number(value) and float(value) == floor(float(value)):
-			data.progression.kills += maxi(0,int(value)-int(previous.get("progress_kills",0)))
+			var delta := maxi(0,int(value)-int(previous.get("progress_kills",0)))
+			data.progression.kills += delta
+			if data.has("collection_version") and not record.has("measurement"):
+				data.collection_kills += delta
 	_evaluate(data)
 
 # 過去の各記録IDは一度だけ。利用事実と生の撃破/有効追従だけを引き継ぐ。

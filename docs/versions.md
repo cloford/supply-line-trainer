@@ -6,6 +6,7 @@
 
 | 公開版 | 配布・詳細 | 感想・不具合報告 |
 | --- | --- | --- |
+| 0.2.11 | [リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.11) | [Discussion #24](https://github.com/cloford/supply-line-trainer/discussions/24) |
 | 0.2.10 | [リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.10) | [Discussion #23](https://github.com/cloford/supply-line-trainer/discussions/23) |
 | 0.2.9 | [リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.9) | [Discussion #22](https://github.com/cloford/supply-line-trainer/discussions/22) |
 | 0.2.8 | [リリース](https://github.com/cloford/supply-line-trainer/releases/tag/v0.2.8) | [Discussion #21](https://github.com/cloford/supply-line-trainer/discussions/21) |

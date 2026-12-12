@@ -11,7 +11,9 @@ static var last_error := ""
 static var test_fail_step := ""
 
 static func defaults()->Dictionary:
-	return {"version":V2Rules.SAVE_VERSION,"scoring_version":TargetScoring.VERSION,"migration":"settings_only_v2","migration_notice":true,"credits":"0","lifetime_credits":"0","credit_fraction":0.0,"practice_totals":TrainingLedger.totals(),"training_history":[],"active_training":{},"settled_training_ids":[],"completed_measurement_ids":[],"measurement_counts":[0,0,0],"armor":[false,false,false],"protection":[0,0,0],"profiles":[{},{},{}],"previous_profiles":[{},{},{}],"names":["ハンドガン兵","アサルト兵","バースト兵"],"deployed":[true,true,true],"front":0,"battle_status":"fighting","expedition_complete":false,"settings":SETTING_DEFAULTS.duplicate(true),"selected_weapon":0,"selected_difficulty":0,"selected_duration":0,"help_seen":false,"v2_notice_seen":false,"selected_measurement":false,"last_save":0,"intro_seen":false,"guidance_credited":false,"tab_guide_seen":false,"target_risk":TargetScoring.DEFAULT_RISK,"progression":Progression.defaults(),"equipment_catalog":EquipmentCatalog.empty_counts()}
+	var data := {"version":V2Rules.SAVE_VERSION,"scoring_version":TargetScoring.VERSION,"migration":"settings_only_v2","migration_notice":true,"credits":"0","lifetime_credits":"0","credit_fraction":0.0,"practice_totals":TrainingLedger.totals(),"training_history":[],"active_training":{},"settled_training_ids":[],"completed_measurement_ids":[],"measurement_counts":[0,0,0],"armor":[false,false,false],"protection":[0,0,0],"profiles":[{},{},{}],"previous_profiles":[{},{},{}],"names":["ハンドガン兵","アサルト兵","バースト兵"],"deployed":[true,true,true],"front":0,"battle_status":"fighting","expedition_complete":false,"settings":SETTING_DEFAULTS.duplicate(true),"selected_weapon":0,"selected_difficulty":0,"selected_duration":0,"help_seen":false,"v2_notice_seen":false,"selected_measurement":false,"last_save":0,"intro_seen":false,"guidance_credited":false,"tab_guide_seen":false,"target_risk":TargetScoring.DEFAULT_RISK,"progression":Progression.defaults(),"equipment_catalog":EquipmentCatalog.empty_counts()}
+	CollectionRewards.initialize(data)
+	return data
 
 static func validate_settings(source:Variant)->Dictionary:
 	var result := SETTING_DEFAULTS.duplicate(true)
@@ -44,6 +46,7 @@ static func _failure(reason:String)->Dictionary:
 static func _valid_data(data:Variant)->bool:
 	if not data is Dictionary or typeof(data.get("version")) not in [TYPE_INT,TYPE_FLOAT] or int(data.get("version",0)) != V2Rules.SAVE_VERSION:
 		return false
+	if not CollectionRewards.valid(data):return false
 	if data.has("progression") and not Progression.valid(data.progression):
 		return false
 	if data.has("equipment_catalog") and not EquipmentCatalog.valid_counts(data.equipment_catalog):
@@ -58,21 +61,20 @@ static func _valid_data(data:Variant)->bool:
 	for key in ["practice_totals","settings","active_training"]:
 		if not data.get(key) is Dictionary:
 			return false
-	for key in ["training_history","settled_training_ids","completed_measurement_ids"]:
+	for key in ["training_history","settled_training_ids"]:
 		if not data.get(key) is Array:
 			return false
-	for key in ["measurement_counts","armor","protection","profiles","previous_profiles","names","deployed"]:
-		if not data.get(key) is Array or data[key].size() != 3:
-			return false
+	for key in ["profiles","previous_profiles","measurement_counts","completed_measurement_ids"]:
+		if data.has(key) and not data[key] is Array:return false
 	for key in TrainingLedger.totals():
 		if not data.practice_totals.has(key) or typeof(data.practice_totals[key]) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data.practice_totals[key])):
 			return false
-	for key in ["front","credit_fraction"]:
+	for key in ["credit_fraction"]:
 		if typeof(data.get(key)) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data[key])) or float(data[key]) < 0.0:
 			return false
 	if float(data.credit_fraction) >= 1.0:
 		return false
-	for id in data.settled_training_ids + data.completed_measurement_ids:
+	for id in data.settled_training_ids:
 		if not id is String:
 			return false
 	for entry in data.training_history + [data.active_training]:
@@ -92,29 +94,6 @@ static func _valid_data(data:Variant)->bool:
 			return false
 		if entry.has("progress_measurement") and typeof(entry.progress_measurement) != TYPE_BOOL:
 			return false
-	for weapon in range(3):
-		for key in ["protection","measurement_counts"]:
-			if typeof(data[key][weapon]) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data[key][weapon])) or float(data[key][weapon]) != floor(float(data[key][weapon])):
-				return false
-		if typeof(data.armor[weapon]) != TYPE_BOOL or typeof(data.deployed[weapon]) != TYPE_BOOL or not data.names[weapon] is String:
-			return false
-		if int(data.protection[weapon]) < 0 or int(data.protection[weapon]) > 5 or int(data.measurement_counts[weapon]) < 0:
-			return false
-		for key in ["profiles","previous_profiles"]:
-			var bundle:Variant = data[key][weapon]
-			if not bundle is Dictionary:
-				return false
-			if not bundle.is_empty():
-				if not bundle.get("record") is Dictionary or not bundle.get("profile") is Dictionary:
-					return false
-				var converted := V2Profiles.from_record(bundle.record)
-				if converted.is_empty() or int(converted.weapon) != weapon or str(converted.record_id) != str(bundle.profile.get("record_id","")):
-					return false
-				for field in ["rpm","p","q","c","shot_count","hit_count","profile_version","weapon"]:
-					if typeof(bundle.profile.get(field)) not in [TYPE_INT,TYPE_FLOAT] or not is_equal_approx(float(bundle.profile[field]),float(converted[field])):
-						return false
-				if bundle.profile.get("timeline") != converted.timeline:
-					return false
 	return true
 
 static func _read(path:String)->Variant:
@@ -166,6 +145,21 @@ static func load_data()->Dictionary:
 			parsed = previous
 			parsed["recovery_notice"] = "直前に確定した保存から復旧しました。"
 		var data:Dictionary = parsed
+		var collection_migration := not data.has("collection_version")
+		if collection_migration:
+			var digest := FileAccess.get_sha256(PATH)
+			var backup := "user://save_before_collection_" + digest + ".json"
+			if digest.is_empty() or _fail("collection_backup"):
+				return _failure("コレクション移行前の保存を確認できません。原本を保全しています。")
+			if not FileAccess.file_exists(backup):
+				var pending := backup + ".tmp"
+				if not _copy(PATH,pending) or FileAccess.get_sha256(pending) != digest:
+					return _failure("移行前バックアップを作成できません。")
+				if DirAccess.rename_absolute(ProjectSettings.globalize_path(pending),ProjectSettings.globalize_path(backup)) != OK:
+					return _failure("移行前バックアップを確定できません。")
+			if FileAccess.get_sha256(backup) != digest:
+				return _failure("移行前バックアップの照合に失敗しました。")
+			data.collection_backup = backup
 		# 既存プレイヤーには新規導入演出を挿入しない。
 		if not data.has("intro_seen"):
 			data.intro_seen = true
@@ -179,7 +173,9 @@ static func load_data()->Dictionary:
 		var migrated := Progression.migrate(data)
 		var tracking_restored := Progression.restore_tracking_achievements(data)
 		var recovered := V2Ledger.recover(data)
-		if (migrated or tracking_restored or recovered) and not save_data(data):
+		if collection_migration:
+			CollectionRewards.initialize(data)
+		if (collection_migration or migrated or tracking_restored or recovered) and not save_data(data):
 			return _failure("中断記録の確定保存に失敗しました。" + last_error)
 		return data
 	var data := defaults()

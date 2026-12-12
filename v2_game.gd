@@ -70,10 +70,9 @@ func _ready()->void:
 	data = V2Save.defaults() if is_test_mode else V2Save.load_data()
 	selected_weapon = TrainingCatalog.safe_index(data.get("selected_weapon", 0))
 	selected_difficulty = TrainingCatalog.safe_index(data.get("selected_difficulty", 0))
-	selected_measurement = bool(data.get("selected_measurement", false))
+	selected_measurement = false
 	_build_world()
 	_build_ui()
-	combat.configure(data)
 	_apply_settings()
 	_show_prep()
 	get_viewport().focus_exited.connect(_on_focus_lost)
@@ -120,7 +119,6 @@ func _commit(candidate:Dictionary)->bool:
 		save_warning = true
 		return false
 	data = candidate
-	combat.set_data(data)
 	save_warning = false
 	return true
 
@@ -134,7 +132,6 @@ func _retry_migration()->void:
 	if is_test_mode:
 		return
 	data = V2Save.load_data()
-	combat.configure(data)
 	_apply_settings()
 	_refresh_prep()
 
@@ -148,7 +145,7 @@ func _remember_selection()->void:
 func _select_measurement(value:bool)->void:
 	if mode != Mode.PREP:
 		return
-	selected_measurement = value
+	selected_measurement = false
 	_remember_selection()
 	_refresh_prep()
 
@@ -156,7 +153,6 @@ func _refresh_prep()->void:
 	if not free_button:
 		return
 	free_button.text = ("✓ " if not selected_measurement else "") + "自由練習 — 無制限"
-	measure_button.text = ("✓ " if selected_measurement else "") + "兵士を作る — 60秒測定"
 	for weapon in 3:
 		weapon_buttons[weapon].text = ("✓ " if weapon == selected_weapon else "") + TrainingCatalog.TITLES[weapon] + "\n" + V2Rules.WEAPON_NAMES[weapon]
 		weapon_buttons[weapon].set_pressed_no_signal(weapon == selected_weapon)
@@ -186,11 +182,7 @@ func _show_prep()->void:
 	_update_battle_view()
 
 func _show_army()->void:
-	profile_name_slot = -1
-	super._show_army()
-	_stop_replay()
-	_refresh_army_runtime()
-	_update_battle_view()
+	call("_open_equipment_catalog")
 
 func _show_records()->void:
 	super._show_records()
@@ -211,37 +203,7 @@ func _select_soldier(weapon:int)->void:
 	_refresh_army_runtime()
 
 func _refresh_army_runtime()->void:
-	if not supply_label:
-		return
-	supply_label.text = "所持 %s クレジット" % BigUInt.format(str(data.credits))
-	power_label.text = "部隊Lv.%d ／ 累計獲得 %s" % [V2Profiles.squad_level(data), BigUInt.format(str(data.lifetime_credits))]
-	for weapon in 3:
-		slot_buttons[weapon].text = ("✓ " if weapon == selected_soldier else "") + ["HG", "AR", "BR"][weapon] + (" 1枠" if V2Profiles.unlocked(data, weapon) else " 未加入")
-		slot_buttons[weapon].set_pressed_no_signal(weapon == selected_soldier)
-	var profile := V2Profiles.current(data, selected_soldier)
-	if profile_name_slot != selected_soldier:
-		profile_name.text = str(data.names[selected_soldier])
-		profile_name_slot = selected_soldier
-	soldier_summary.text = "%s\nRPM %.0f ／ 命中 %.1f%%\n命中時クリティカル %.1f%%" % [profile.label, float(profile.rpm), float(profile.p) * 100.0, float(profile.c) * 100.0]
-	soldier_flavor.text = str(profile.flavor)
-	var level := int(data.protection[selected_soldier])
-	armor_summary.text = "測定防具 %d / 3回%s\n防護強化 %d / 5 ／ 次区間の最大HP %.0f" % [mini(3, int(data.measurement_counts[selected_soldier])), "・解放済み +20%" if bool(data.armor[selected_soldier]) else "・3回で無料 +20%", level, V2Profiles.hp(data, selected_soldier)]
-	protection_button.text = "防護強化 完了" if level >= 5 else "防護 +10%% — %d クレジットで購入" % V2Rules.PROTECTION_COSTS[level]
-	protection_button.disabled = not V2Profiles.unlocked(data, selected_soldier) or level >= 5 or bool(data.get("migration_failed", false)) or (level < 5 and BigUInt.compare(str(data.credits), str(V2Rules.PROTECTION_COSTS[level])) < 0)
-	deployed_check.set_pressed_no_signal(bool(data.deployed[selected_soldier]))
-	deployed_check.disabled = not V2Profiles.unlocked(data, selected_soldier)
-	revert_button.disabled = data.previous_profiles[selected_soldier].is_empty()
-	army_resume.visible = training_in_army
-	army_end.visible = training_in_army
-	var snapshot := combat.snapshot()
-	if snapshot.is_empty():
-		return
-	front_label.text = "第一遠征 %d / 12" % mini(12, int(snapshot.section) + 1) if int(snapshot.section) < 12 else "継続戦線 %d" % (int(snapshot.section) - 11)
-	var statuses := {"fighting":"交戦中", "marching":"次の区間へ前進", "retreat":"全員が撤退。未突破区間へ無料で再挑戦できます", "complete":"第一遠征を完了！ 続きを選べます（追加通貨なし）", "idle":"出撃する兵士を選んで再挑戦してください"}
-	battle_summary.text = str(statuses.get(str(snapshot.status), snapshot.status))
-	retry_battle_button.visible = str(snapshot.status) in ["retreat", "idle"]
-	continue_button.visible = str(snapshot.status) == "complete"
-	_update_battle_view()
+	pass
 
 func _save_name()->void:
 	var name_slot := selected_soldier
@@ -290,28 +252,10 @@ func _profile_detail(profile:Dictionary)->String:
 	return "%s\n%s\n基準RPM %.1f（攻撃機会が継続する場合）\n基準命中率 P = H/N = %.3f\n命中弾中心精度 Q = Σq/H = %.3f\n命中時クリティカル C = 0.30Q = %.3f\n全攻撃のクリティカル確率 P×C = %.3f\nクリティカル倍率 1.5\n実発射 %d ／ 有効命中 %d\n発射間隔：平均 %.3f秒 ／ 標準偏差 %.3f秒\nプロフィール変換v%d\n%s" % [str(profile.label), str(profile.get("date", "ゲームの標準値。人の測定記録ではありません。")), profile.rpm, profile.p, profile.q, profile.c, float(profile.p) * float(profile.c), profile.get("shot_count", profile.rpm), profile.get("hit_count", 0), profile.get("interval_mean", 0.0), profile.get("interval_sd", 0.0), profile.profile_version, profile.flavor]
 
 func _sync_combat_save()->void:
-	if combat.state.is_empty():
-		return
-	for key in combat.persistent_state():
-		data[key] = combat.persistent_state()[key]
+	pass
 
-func _process_battle(delta:float)->void:
-	if bool(data.get("migration_failed", false)):
-		return
-	var events := combat.advance(delta)
-	_sync_combat_save()
-	if mode == Mode.ARMY:
-		diorama.set_effects_enabled(bool(data.settings.get("effects_enabled", true)))
-		diorama.consume(events)
-		_play_battle_events(events)
-		_refresh_army_runtime()
-	for event in events:
-		if str(event.type) in ["march", "section", "complete", "retreat"]:
-			_save_current()
-	battle_save_timer += delta
-	if battle_save_timer >= 15.0:
-		battle_save_timer = 0.0
-		_save_current()
+func _process_battle(_delta:float)->void:
+	pass
 
 func _retry_battle()->void:
 	if mode != Mode.ARMY:
@@ -325,7 +269,6 @@ func _retry_battle()->void:
 		army_message.text = "再挑戦の保存に失敗しました。再読み込みできます。"
 		return
 	combat = pending
-	combat.set_data(data)
 	diorama.reset_timeline()
 	diorama.consume(events)
 	_refresh_army_runtime()
@@ -340,22 +283,16 @@ func _continue_battle()->void:
 		army_message.text = "継続戦線の保存に失敗しました。"
 		return
 	combat = pending
-	combat.set_data(data)
 	diorama.consume(events)
 	_refresh_army_runtime()
 
 func _update_battle_view()->void:
-	if not diorama:
-		return
 	if world:
 		world.visible = mode in [Mode.COUNTDOWN, Mode.TRAINING] or (mode == Mode.PAUSED and mode_before_pause in [Mode.COUNTDOWN, Mode.TRAINING])
 	if target_root:
-		target_root.visible = not training_measurement or mode == Mode.TRAINING or (mode == Mode.PAUSED and mode_before_pause == Mode.TRAINING)
-	diorama.set_active(mode == Mode.ARMY and app_focused)
-	if mode == Mode.ARMY:
-		diorama.show_state(combat.snapshot())
+		target_root.visible = world.visible
 	if replay_diorama:
-		replay_diorama.set_active(mode == Mode.RESULT and app_focused)
+		replay_diorama.set_active(false)
 
 func _play_battle_events(events:Array)->void:
 	if not bool(data.settings.get("effects_enabled", true)):
@@ -380,7 +317,8 @@ func _update_growth_feedback(_delta:float)->void:
 func _start_training()->void:
 	if bool(data.get("migration_failed", false)) or (updater and updater.is_applying()):
 		return
-	training_measurement = selected_measurement
+	selected_measurement = false
+	training_measurement = false
 	measurement_settings_changed = false
 	measurement_shooting = false
 	measurement_frame_elapsed = 0.0
@@ -771,47 +709,24 @@ func _completed_record()->Dictionary:
 	return record
 
 func _present_result()->void:
-	trial_running = false
-	var profile := V2Profiles.from_record(candidate_record)
+	_stop_replay()
 	var measured := not candidate_record.is_empty()
-	result_title.text = "60秒測定の結果" if measured else "自由練習の結果"
-	result_detail.text = "%s ／ %s" % [V2Rules.WEAPON_NAMES[int(last_result_record.get("weapon", 0))], str(last_result_record.get("started", ""))]
+	result_title.text = "過去の60秒測定記録" if measured else "自由練習の結果"
+	result_detail.text = "%s ／ %s" % [TrainingCatalog.NAMES[int(last_result_record.get("weapon", 0))], str(last_result_record.get("started", ""))]
 	result_points.text = "今回獲得 %d クレジット" % int(last_result_record.get("credits", 0))
 	result_wallet.text = "所持 %s ／ 累計 %s" % [BigUInt.format(str(data.credits)), BigUInt.format(str(data.lifetime_credits))]
-	result_values.visible = measured
-	result_review.visible = not measured
-	if not measured:
-		result_review.set_review(ShootingMetrics.presentation(last_result_record))
-		result_flavor.text = "自由練習の成果を保存しました。この記録から兵士は作りません。"
-		result_comparison.text = ""
-	elif profile.is_empty():
-		result_values.text = "プロフィール作成なし"
-		result_comparison.text = str(candidate_record.get("invalid_reason", "60秒完了と実発射1発以上が必要です。"))
-		result_flavor.text = "獲得済みクレジットは保存済み。測定完了回数には加算していません。"
-	else:
-		var weapon := int(profile.weapon)
-		var current := V2Profiles.current(data, weapon)
-		result_values.text = "RPM %.0f\n基準命中率 %.1f%%\n命中時クリティカル %.1f%%" % [profile.rpm, float(profile.p) * 100.0, float(profile.c) * 100.0]
-		result_comparison.text = "現在採用 → この記録\nRPM %.0f → %.0f ／ 命中 %.1f → %.1f%%\nクリティカル %.1f → %.1f%%\n間隔のばらつき %.3f → %.3f秒" % [current.rpm, profile.rpm, float(current.p) * 100.0, float(profile.p) * 100.0, float(current.c) * 100.0, float(profile.c) * 100.0, current.get("interval_sd", 0), profile.interval_sd]
-		result_flavor.text = str(profile.flavor)
-		if int(profile.hit_count) == 0:
-			result_flavor.text += " ／ この記録は命中ゼロ。命中率・クリティカル率は0です。"
-		if candidate_record.get("settings", {}) != data.settings:
-			result_comparison.text += "\n設定が異なります。純粋な技能向上とは断定できません。"
-	var already_adopted:bool = not profile.is_empty() and str(V2Profiles.current(data, int(profile.weapon)).record_id) == str(profile.record_id)
-	adopt_button.disabled = profile.is_empty() or already_adopted
-	adopt_button.text = "この記録を採用して保存" if not profile.is_empty() and not V2Profiles.unlocked(data, int(profile.weapon)) else "この記録を採用（次の戦闘から反映）"
+	result_review.show()
+	result_review.set_review(ShootingMetrics.presentation(last_result_record))
+	result_values.hide()
+	result_comparison.text = "過去の記録を閲覧しています。" if measured else ""
+	result_flavor.text = "保存済みの記録です。"
 	result_message.text = ""
-	if not profile.is_empty() and not V2Profiles.unlocked(data, int(profile.weapon)):
-		result_message.text = "出撃解放は累計 %s クレジット。今はプロフィールだけ保存できます。" % V2Rules.UNLOCK_CREDITS[int(profile.weapon)]
-	replay_button.disabled = not measured or candidate_record.get("shots", []).is_empty()
-	skip_replay_button.disabled = replay_button.disabled
-	trial_button.disabled = profile.is_empty()
-	if measured and not candidate_record.get("shots", []).is_empty():
-		_restart_replay()
-	else:
-		replay_label.text = "自由練習 — 記録の再現対象ではありません" if not measured else "実発射がないため再現なし"
-		replay_diorama.set_preview(int(last_result_record.get("weapon", 0)), false)
+	adopt_button.hide()
+	trial_button.hide()
+	replay_button.hide()
+	skip_replay_button.hide()
+	replay_label.hide()
+	replay_diorama.hide()
 	_update_battle_view()
 
 func _open_history_record(record:Dictionary)->void:
@@ -841,16 +756,12 @@ func _adopt_result()->void:
 		result_message.text = "保存に失敗したため採用していません。元の兵士を保持しています。"
 
 func _open_v2_result_details()->void:
-	if mode != Mode.RESULT:
-		return
-	info_title.text = "測定の詳細・変換条件" if not candidate_record.is_empty() else "自由練習の詳細"
-	var profile := V2Profiles.from_record(candidate_record)
-	info_review.visible = candidate_record.is_empty()
-	info_text.text = _profile_detail(profile) if not profile.is_empty() else str(candidate_record.get("invalid_reason", "自由練習は従来の採点・技能指標を維持します。"))
+	info_title.text = "保存済み練習の詳細"
+	info_text.text = "保存した練習の命中率・中心精度・切替時間を表示しています。"
 	if not candidate_record.is_empty():
-		info_text.text += "\n\n測定ルールv%d ／ seed %s\n条件 %s\n設定 %s\n命中弾だけのQです。外れ込みの中心評価とは別の値です。" % [candidate_record.measurement_version, candidate_record.seed, str(candidate_record.conditions), str(candidate_record.settings)]
-	else:
-		info_review.set_review(ShootingMetrics.presentation(last_result_record), true)
+		info_text.text += "\n\n過去の60秒測定（閲覧専用）\n" + str(candidate_record.get("conditions", {}))
+	info_review.show()
+	info_review.set_review(ShootingMetrics.presentation(last_result_record), true)
 	info_panel.show()
 	_sync_navigation()
 
@@ -875,41 +786,8 @@ func _stop_replay()->void:
 	if replay_diorama:
 		replay_diorama.set_active(false)
 
-func _process_result_preview(delta:float)->void:
-	if mode != Mode.RESULT or not app_focused or info_panel.visible or delta > 0.25:
-		return
-	if trial_running:
-		replay_diorama.set_effects_enabled(bool(data.settings.get("effects_enabled", true)))
-		var events := trial.advance(delta)
-		trial_elapsed += delta
-		replay_diorama.consume(events)
-		_play_battle_events(events)
-		replay_diorama.show_state(trial.snapshot())
-		if trial_elapsed >= 8.0:
-			var summary := {"shots":0, "hits":0, "criticals":0}
-			for actor in trial.snapshot().allies:
-				for key in summary:
-					summary[key] += int(actor[key])
-			trial_results.append(summary)
-			if trial_phase == 0:
-				trial_phase = 1
-				_begin_trial_phase()
-			else:
-				trial_running = false
-				replay_label.text = "兵士の試射完了 — 同じ相手・seed。短期の参考であり真の強さの判定ではありません。"
-				result_message.text = "8秒の試射：現在 %d発/%d命中 → 候補 %d発/%d命中（通貨・測定回数・戦線に影響なし）" % [trial_results[0].shots, trial_results[0].hits, trial_results[1].shots, trial_results[1].hits]
-	elif replay.playing:
-		replay_diorama.set_effects_enabled(bool(data.settings.get("effects_enabled", true)))
-		var events := replay.advance(delta)
-		replay_diorama.show_replay(replay.record, replay.time, replay.targets, replay.pose_state)
-		replay_diorama.consume_replay(events)
-		if bool(data.settings.get("effects_enabled", true)):
-			for event in events:
-				if str(event.get("type", "")) == "shot":
-					_play_shot_sound()
-					if bool(event.hit):
-						_play_hit_sound(0, float(event.q) >= 0.8)
-					break
+func _process_result_preview(_delta:float)->void:
+	pass
 
 func _start_trial()->void:
 	if V2Profiles.from_record(candidate_record).is_empty():

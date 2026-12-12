@@ -1,6 +1,6 @@
 extends "res://v2_game.gd"
 
-# 0.21のFPS種目と進行接続。兵士は既存3固定枠のまま。
+# FPS種目と個人の練習・収集進行。旧部隊は保存済みデータのみ。
 var progression_view:ProgressionView
 var progress_dirty := true
 var progress_retry_clock := 1.0
@@ -48,11 +48,11 @@ var tab_resume_mode := Mode.TRAINING
 var tab_held := false
 var tab_panel:WeaponTray
 var tab_weapons:Array[Button] = []
-var tab_measure:Button
 var target_editor:Control
 var target_slider:HSlider
 var target_preview:Control
 var target_values:Label
+var target_apply_button:Button
 var target_error:Label
 var draft_risk := TargetScoring.DEFAULT_RISK
 var training_risk := TargetScoring.DEFAULT_RISK
@@ -62,7 +62,12 @@ var reset_error:Label
 var reset_thread:Thread
 var switch_in_progress := false
 var credit_feedback_amount := 0
-var rare_rng := RandomNumberGenerator.new()
+var score_hit_position := Vector3.ZERO
+var score_popups:Array[Label] = []
+var tracking_popup:Label
+var tracking_popup_until := -1.0
+var tracking_popup_amount := 0
+var score_multiplier := false
 const EQUIPMENT_INTERVAL := 3.0
 const EQUIPMENT_LIFETIME := 5.0
 const EQUIPMENT_RADIUS := 0.67
@@ -72,11 +77,15 @@ var next_equipment_roll := EQUIPMENT_INTERVAL
 var equipment_expires := 0.0
 var equipment_kills := EquipmentCatalog.empty_counts()
 var equipment_view:EquipmentCatalogView
+var last_collection_reward := -1
 var catalog_button:Button
 var rare_feedback:Label
 var rare_feedback_remaining := 0.0
 var tab_error:Label
 var tab_hint:Label
+var collection_hud:Label
+var displayed_collection_total := -1
+var collection_hud_bar:ProgressBar
 var auto_apply_update_check:CheckBox
 var auto_apply_attempted_version := ""
 var reset_partial := false
@@ -101,7 +110,7 @@ func _build_ui()->void:
 	start_button.get_parent().move_child(prep_actions, start_button.get_index() + 1)
 	V2Interface.button(prep_actions, "ターゲット編集", _open_main_target_editor, true)
 	V2Interface.button(prep_actions, "実績一覧", _open_achievements)
-	catalog_button = V2Interface.button(prep_actions, "図鑑", _open_equipment_catalog)
+	catalog_button = navigation_buttons[1]
 	equipment_view = EquipmentCatalogView.new()
 	equipment_view.theme = TrainerTheme.create()
 	ui.add_child(equipment_view)
@@ -175,7 +184,6 @@ func _commit(candidate:Dictionary)->bool:
 		return false
 	if is_test_mode:
 		data = candidate
-		combat.set_data(data)
 		progress_dirty = true
 		return true
 	durable_busy = true
@@ -201,7 +209,6 @@ func _commit(candidate:Dictionary)->bool:
 	var okay := save_worker.error.is_empty()
 	if okay:
 		data = candidate
-		combat.set_data(data)
 		save_worker.mark_flushed()
 		save_worker.accept_refs(data)
 		progress_dirty = true
@@ -279,7 +286,7 @@ func _show_boot_notice()->void:
 	prep_panel.hide()
 	pause_panel.hide()
 	info_panel.hide()
-	busy_label.text = str(data.get("recovery_notice","旧データを別名で保全し、個人設定を引き継ぎました。\n旧版の育成・履歴は変更せず保存しています。"))
+	busy_label.text = str(data.get("recovery_notice","旧データの原本を別名で保全しました。\n個人設定と保存済みの練習記録を引き継いで練習できます。"))
 	busy_label.add_theme_font_size_override("font_size",20)
 	busy_label.offset_left = -450
 	busy_label.offset_right = 450
@@ -307,7 +314,6 @@ func _retry_migration()->void:
 	if is_test_mode:
 		return
 	data = V2Save.load_data()
-	combat.configure(data)
 	_apply_settings()
 	if not bool(data.get("migration_failed",false)):
 		_close_info()
@@ -382,31 +388,13 @@ func _apply_settings()->void:
 		spawn_audio.configure(data.settings)
 
 func _refresh_army_runtime()->void:
-	super._refresh_army_runtime()
-	if not profile_name:
-		return
-	for weapon in slot_buttons.size():
-		if not Progression.unlocked(data,weapon):
-			slot_buttons[weapon].text = "??? 未解放"
-	var known := Progression.unlocked(data,selected_soldier)
-	profile_name.editable = known
-	if not known:
-		profile_name.text = "???"
-		soldier_summary.text = "???\n練習の達成条件を満たすと名前が分かります。"
-		soldier_flavor.text = "未解放の武器"
+	pass
 
 func _save_name()->void:
-	if Progression.unlocked(data,selected_soldier):
-		super._save_name()
+	pass
 
 func _open_soldier_details()->void:
-	if not Progression.unlocked(data,selected_soldier):
-		info_title.text = "???"
-		info_text.text = "練習の達成条件を満たすと、この武器の名前と情報が分かります。"
-		info_review.hide()
-		info_panel.show()
-		return
-	super._open_soldier_details()
+	pass
 
 func _checkpoint_training()->bool:
 	checkpoint_timer = 0.0
@@ -421,6 +409,7 @@ func _checkpoint_training()->bool:
 	return _save_current()
 
 func _refresh_prep()->void:
+	selected_measurement = false
 	if not free_button:
 		return
 	selected_difficulty = TrainingCatalog.safe_difficulty(selected_difficulty)
@@ -429,8 +418,6 @@ func _refresh_prep()->void:
 	if selected_weapon >= 3:
 		selected_measurement = false
 	free_button.text = ("✓ " if not selected_measurement else "") + "自由練習 — 無制限"
-	measure_button.text = ("✓ " if selected_measurement else "") + "兵士を作る — 60秒測定"
-	measure_button.disabled = selected_weapon >= 3 or not Progression.measurement_unlocked(data)
 	var rows := Progression.weapon_rows(data)
 	for weapon in 5:
 		var row:Dictionary = {}
@@ -448,7 +435,7 @@ func _refresh_prep()->void:
 	difficulty_info.hide()
 	training_kind_info.show()
 	prep_goal.hide()
-	training_kind_info.text = "%s　／　%s" % [TrainingCatalog.NAMES[selected_weapon], "兵士測定・60秒" if selected_measurement else "自由練習・時間無制限"]
+	training_kind_info.text = TrainingCatalog.NAMES[selected_weapon] + " ／ 自由練習・時間無制限"
 	difficulty_info.text = "測定は従来の固定条件・位置固定。視点操作は自由です。" if selected_measurement else TrainingCatalog.difficulty_text(selected_weapon, selected_difficulty)
 	start_button.text = "練習開始"
 	start_button.disabled = bool(data.get("migration_failed", false))
@@ -475,10 +462,8 @@ func _select_difficulty(value:int)->void:
 	_refresh_prep()
 	_remember_selection()
 
-func _select_measurement(value:bool)->void:
-	if value and (selected_weapon >= 3 or not Progression.unlocked(data, selected_weapon) or not Progression.measurement_unlocked(data)):
-		return
-	super._select_measurement(value)
+func _select_measurement(_value:bool)->void:
+	selected_measurement = false
 
 func _progress_model()->Dictionary:
 	var rows := Progression.weapon_rows(data)
@@ -494,6 +479,13 @@ func _update_progress_ui()->void:
 		progress_dirty = false
 		progress_retry_clock = 0.0
 		progression_view.refresh(_progress_model())
+		var rewards := CollectionRewards.reward_count(CollectionRewards.total(data))
+		if last_collection_reward >= 0:
+			for index in range(last_collection_reward,rewards):
+				var title := CollectionRewards.reward_name(index)
+				if index == 0:title += "　Tab → 標的装備で装着"
+				progression_view.enqueue_notification({"id":"collection_%d" % index,"heading":"収集報酬","title":title})
+		last_collection_reward = rewards
 		var pending := Progression.pending_notifications(data)
 		if not pending.is_empty():
 			for achievement in pending:
@@ -525,13 +517,15 @@ func _open_achievements()->void:
 	progression_view.show_achievements()
 
 func _open_equipment_catalog()->void:
-	if mode != Mode.PREP or interaction != Interaction.NONE or durable_busy:
+	if mode not in [Mode.PREP,Mode.RESULT,Mode.RECORDS] or interaction != Interaction.NONE or durable_busy:
 		return
+	result_panel.hide()
+	records_view.hide()
 	interaction = Interaction.CATALOG
 	prep_panel.hide()
 	navigation.hide()
 	ui.move_child(equipment_view,ui.get_child_count()-1)
-	equipment_view.open(data.get("equipment_catalog",EquipmentCatalog.empty_counts()))
+	equipment_view.open(data)
 
 func _close_progress_overlay()->void:
 	roster_open = false
@@ -761,8 +755,33 @@ func _build_session_controls()->void:
 	tab_panel = WeaponTray.new()
 	ui.add_child(tab_panel)
 	tab_panel.build(self)
+	collection_hud = V2Interface.label(hud,"",15)
+	collection_hud.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	collection_hud.offset_left = 18
+	collection_hud.offset_right = 300
+	collection_hud.offset_top = -74
+	collection_hud.offset_bottom = -44
+	collection_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	collection_hud.add_theme_color_override("font_color",Color("d9e9ed"))
+	collection_hud.add_theme_color_override("font_shadow_color",Color("09131b"))
+	collection_hud.add_theme_constant_override("shadow_offset_x",1)
+	collection_hud.add_theme_constant_override("shadow_offset_y",1)
+	collection_hud_bar = ProgressBar.new()
+	collection_hud_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	collection_hud_bar.offset_left = 18
+	collection_hud_bar.offset_right = 300
+	collection_hud_bar.offset_top = -40
+	collection_hud_bar.offset_bottom = -32
+	collection_hud_bar.show_percentage = false
+	collection_hud_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hud_bar_bg := StyleBoxFlat.new()
+	hud_bar_bg.bg_color = Color("203947")
+	collection_hud_bar.add_theme_stylebox_override("background",hud_bar_bg)
+	var hud_bar_fill := StyleBoxFlat.new()
+	hud_bar_fill.bg_color = Color("69c7a9")
+	collection_hud_bar.add_theme_stylebox_override("fill",hud_bar_fill)
+	hud.add_child(collection_hud_bar)
 	tab_weapons = tab_panel.weapon_buttons
-	tab_measure = tab_panel.measure_button
 	tab_error = tab_panel.error_label
 	tab_hint = V2Interface.label(hud, "Tab　武器・練習", 20)
 	tab_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -792,6 +811,7 @@ func _build_session_controls()->void:
 	close_editor.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close_editor.custom_minimum_size.x = 88
 	target_values = V2Interface.label(body, "", 16)
+	target_values.custom_minimum_size.y = 48
 	target_preview = TargetCurvePreview.new()
 	body.add_child(target_preview)
 	target_slider = HSlider.new()
@@ -803,7 +823,7 @@ func _build_session_controls()->void:
 	target_slider.value_changed.connect(_target_draft_changed)
 	var editor_actions := HBoxContainer.new()
 	body.add_child(editor_actions)
-	V2Interface.button(editor_actions, "適用", _apply_target_edit, true)
+	target_apply_button = V2Interface.button(editor_actions, "適用", _apply_target_edit, true)
 	V2Interface.button(editor_actions, "キャンセル", _cancel_target_edit)
 	target_error = V2Interface.label(body, "", 16)
 	target_error.hide()
@@ -818,7 +838,7 @@ func _build_session_controls()->void:
 	parts = _session_card(590)
 	reset_confirm = parts[0]
 	body = parts[1]
-	var explanation := V2Interface.label(body,"クレジット、解放、記録、部隊と個人設定をすべて初期化します。\n初期化前のデータは自動読込されない場所へ保全します。",20)
+	var explanation := V2Interface.label(body,"クレジット、解放、記録、コレクションと個人設定をすべて初期化します。\n初期化前のデータは自動読込されない場所へ保全します。",20)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var cancel_reset := V2Interface.button(body,"キャンセル",_cancel_reset,true)
 	cancel_reset.name = "CancelReset"
@@ -861,6 +881,19 @@ func _open_tab()->void:
 
 func _refresh_tab()->void:
 	tab_panel.refresh(data, training_weapon, training_measurement)
+	_update_collection_hud()
+
+func _update_collection_hud()->void:
+	if not collection_hud:return
+	collection_hud.visible = mode in [Mode.TRAINING,Mode.COUNTDOWN] and not intro_session
+	collection_hud_bar.visible = collection_hud.visible
+	var units := CollectionRewards.total(data)
+	if not collection_hud.visible or units == displayed_collection_total:return
+	displayed_collection_total = units
+	var model:Dictionary = CollectionRewards.model(data)
+	collection_hud.text = "収集　あと%d達成で %s" % [int(model.remaining),str(model.next_name)]
+	collection_hud_bar.max_value = float(model.goal)
+	collection_hud_bar.value = float(model.progress)
 
 func _close_tab()->void:
 	if interaction != Interaction.TAB or durable_busy or switch_in_progress:return
@@ -885,10 +918,14 @@ func _tab_choose_weapon(weapon:int)->void:
 	await _switch_session(weapon,false,training_risk)
 
 func _tab_start_measurement()->void:
-	if interaction != Interaction.TAB or not Progression.measurement_unlocked(data) or selected_weapon >= 3:return
-	await _switch_session(selected_weapon,true,training_risk)
+	pass
 
-func _switch_session(weapon:int,measured:bool,risk:float)->bool:
+func _toggle_marker()->void:
+	if interaction != Interaction.TAB or not CollectionRewards.model(data).marker_owned or training_weapon == 4:return
+	await _switch_session(training_weapon,false,training_risk,not bool(data.marker_equipped))
+
+func _switch_session(weapon:int,measured:bool,risk:float,equip_marker:Variant=null)->bool:
+	measured = false
 	if switch_in_progress or durable_busy:return false
 	switch_in_progress = true
 	var old_player := player.transform
@@ -904,6 +941,7 @@ func _switch_session(weapon:int,measured:bool,risk:float)->bool:
 	candidate.selected_weapon = weapon
 	candidate.selected_measurement = false
 	candidate.target_risk = risk
+	if typeof(equip_marker) == TYPE_BOOL:candidate.marker_equipped = equip_marker
 	if not await _commit(candidate):
 		measured_final = previous_final
 		switch_in_progress = false
@@ -960,13 +998,16 @@ func _open_target_editor()->void:
 	_show_target_editor(training_risk)
 
 func _open_main_target_editor()->void:
-	if mode != Mode.PREP or interaction != Interaction.NONE or durable_busy:
+	if mode != Mode.PREP or interaction != Interaction.NONE or durable_busy or selected_weapon == 4:
 		return
 	interaction = Interaction.MAIN_TARGET_EDIT
 	_show_target_editor(float(data.get("target_risk", TargetScoring.DEFAULT_RISK)))
 
 func _show_target_editor(risk:float)->void:
 	target_error.hide()
+	var marker_available := bool(CollectionRewards.model(data).marker_owned) and bool(data.get("marker_equipped",false)) and _preview_weapon() != 4
+	target_slider.editable = marker_available
+	target_apply_button.disabled = not marker_available
 	target_slider.set_value_no_signal(risk)
 	_target_draft_changed(risk)
 	ui.move_child(target_editor, ui.get_child_count() - 1)
@@ -980,7 +1021,9 @@ func _target_draft_changed(value:float)->void:
 		unit = "有効追従1秒"
 	elif weapon == 2:
 		unit = "命中1発（3発撃破加点は別）"
-	target_values.text = "%sの%sあたりの参考点。速度・連続加点と端数処理前。\n自由練習に適用。60秒測定とグレネードは固定配点。" % [TrainingCatalog.NAMES[weapon], unit]
+	var marker_owned := bool(CollectionRewards.model(data).marker_owned)
+	var marker_on := marker_owned and bool(data.get("marker_equipped",false)) and weapon != 4
+	target_values.text = "%sの%sあたりの参考点。速度・連続加点と端数処理前。\n%s%s" % [TrainingCatalog.NAMES[weapon], unit, "中心マーカー装着中：中心に追加配点" if marker_on else "中心マーカー未装着：中心・端は同じ配点", "　／　グレネードは固定配点"]
 	if target_preview:
 		target_preview.configure(Callable(self, "_preview_target_points"), draft_risk)
 
@@ -994,12 +1037,14 @@ func _preview_target_points(q:float,risk:float)->float:
 	var base := 100.0 if weapon == 1 else (15.0 if weapon == 2 else 45.0)
 	var difficulty := 0 if interaction == Interaction.MAIN_TARGET_EDIT else training_difficulty
 	var weight := float(Balance.POINT_WEIGHTS[0 if weapon == 3 else clampi(weapon,0,2)]) * float(Balance.DIFFICULTY[difficulty].reward)
+	if not bool(CollectionRewards.model(data).marker_owned) or not bool(data.get("marker_equipped",false)) or weapon == 4:
+		return base*weight
 	return base*weight*TargetScoring.reward_factor(q,risk)
 
 
 
 func _apply_target_edit()->void:
-	if durable_busy:
+	if durable_busy or not target_slider.editable:
 		return
 	if interaction == Interaction.MAIN_TARGET_EDIT:
 		var candidate := V2Save.transaction_copy(data)
@@ -1054,7 +1099,6 @@ func _cancel_reset()->void:
 	interaction = Interaction.NONE
 	if reset_partial:
 		reset_partial = false
-		combat.configure(data)
 		_apply_settings()
 		_sync_settings_controls(data.settings)
 		_clear_targets()
@@ -1121,7 +1165,6 @@ func _reset_all_data()->void:
 	iris_intro.clear()
 	_clear_targets()
 	_clear_extra_visuals()
-	combat.configure(data)
 	interaction = Interaction.NONE
 	tab_held = false
 	pending_weapon = -1
@@ -1157,20 +1200,63 @@ func _on_focus_lost()->void:
 		_open_pause()
 	super._on_focus_lost()
 
+func _set_score_hit_position(position:Vector3)->void:
+	score_hit_position = position
+
+static func score_popup_position(point:Vector2, viewport_size:Vector2, label_size:Vector2)->Vector2:
+	return Vector2(clampf(point.x-label_size.x*0.5,12.0,maxf(12.0,viewport_size.x-label_size.x-12.0)),clampf(point.y-label_size.y-42.0,96.0,maxf(96.0,viewport_size.y-label_size.y-88.0)))
+
 func _add_point_feedback(before:Dictionary,_display:bool)->void:
-	var after := _training_result()
-	var added := maxi(0,int(after.score)-int(before.get("score",0)))
+	var added := maxi(0,int(_training_result().score)-int(before.get("score",0)))
 	if added <= 0:return
-	if hit_flash <= 0.0:credit_feedback_amount = 0
-	credit_feedback_amount += added
-	hit_label.text = "+%d" % credit_feedback_amount
-	hit_label.add_theme_font_size_override("font_size",28)
-	hit_label.add_theme_color_override("font_color",Color("ffe3a0"))
-	hit_flash = 1.8
-	point_display_timer = 1.4
+	hit_label.text = ""
+	var label:Label
+	var created := false
+	if training_weapon == 1 and is_instance_valid(tracking_popup) and training_elapsed < tracking_popup_until:
+		label = tracking_popup
+		tracking_popup_amount += added
+	else:
+		label = Label.new()
+		created = true
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_font_size_override("font_size",25)
+		label.add_theme_color_override("font_color",Color("ffe3a0"))
+		label.add_theme_color_override("font_outline_color",Color("17202e"))
+		label.add_theme_constant_override("outline_size",5)
+		hud.add_child(label)
+		score_popups.append(label)
+		while score_popups.size() > 3:
+			var old:Label = score_popups.pop_front()
+			if is_instance_valid(old):old.queue_free()
+		var tween := label.create_tween()
+		tween.tween_interval(0.55)
+		tween.tween_property(label,"modulate:a",0.0,0.25)
+		tween.tween_callback(label.queue_free)
+		if training_weapon == 1:
+			tracking_popup = label
+			tracking_popup_until = training_elapsed + 0.25
+			tracking_popup_amount = added
+	label.text = "+%d" % (tracking_popup_amount if training_weapon == 1 else added)
+	if score_multiplier:label.text += "  ×10"
+	label.size = label.get_minimum_size()
+	label.position = score_popup_position(camera.unproject_position(score_hit_position),get_viewport().get_visible_rect().size,label.size)
+	if created:
+		var motion := label.create_tween()
+		motion.tween_interval(0.26)
+		motion.tween_property(label,"position:y",maxf(96.0,label.position.y-14.0),0.4)
+	for other in score_popups:
+		if is_instance_valid(other) and other != label and absf(other.position.x-label.position.x)<label.size.x and absf(other.position.y-label.position.y)<32.0:
+			other.position.y = maxf(96.0,label.position.y-34.0)
+	score_multiplier = false
 
 func _start_training()->void:
-	if selected_measurement and not Progression.measurement_unlocked(data):selected_measurement = false
+	for popup in score_popups:
+		if is_instance_valid(popup):popup.queue_free()
+	score_popups.clear()
+	tracking_popup = null
+	tracking_popup_until = -1.0
+	score_multiplier = false
+	selected_measurement = false
 	# 三段階の旧難易度は履歴だけに残す。新しい自由練習は共通形状＋編集曲線。
 	if not selected_measurement:selected_difficulty = 0
 	if not Progression.unlocked(data, selected_weapon):
@@ -1269,8 +1355,6 @@ func _relocate_target(index:int)->void:
 		_play_spawn(index)
 		return
 	_relocate_target_actual(index)
-	if training_weapon == 0 and not training_measurement and not intro_session:
-		_set_rare_target(targets[index], _rare_roll(rare_rng.randf()))
 	_play_spawn(index)
 
 static func _rare_roll(value:float)->bool:
@@ -1308,6 +1392,7 @@ func _spawn_equipment_target(kind:int)->void:
 	equipment_target.add_child(EquipmentCatalog.make_mesh(kind,EQUIPMENT_RADIUS))
 	var marker := Node3D.new()
 	marker.name = "CenterMark"
+	marker.visible = bool(data.get("marker_equipped",false))
 	equipment_target.add_child(marker)
 	var collision := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
@@ -1346,23 +1431,6 @@ func _clear_targets()->void:
 	_remove_equipment_target()
 	super._clear_targets()
 
-func _set_rare_target(target:StaticBody3D, rare:bool)->void:
-	if rare == target.has_meta("normal_material"):
-		return
-	var sphere := target.get_child(0) as MeshInstance3D
-	if rare:
-		target.set_meta("normal_material", sphere.material_override)
-		sphere.material_override = _material(Color("ffc445"))
-		var ring := _rare_ring((sphere.mesh as SphereMesh).radius * 1.17)
-		ring.name = "RareRing"
-		target.add_child(ring)
-	else:
-		sphere.material_override = target.get_meta("normal_material")
-		target.remove_meta("normal_material")
-		var ring := target.get_node("RareRing")
-		target.remove_child(ring)
-		ring.queue_free()
-
 func _rare_ring(radius:float)->MeshInstance3D:
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
@@ -1378,14 +1446,12 @@ func _rare_ring(radius:float)->MeshInstance3D:
 func _handgun_bonus(index:int, before:Dictionary)->bool:
 	var target := targets[index]
 	var equipment := target == equipment_target
-	if training_measurement or (not equipment and not target.has_meta("normal_material")):
+	if training_measurement or not equipment:
 		return false
 	# Use the same rounded marginal gain as an ordinary hit, including carried fractions.
 	var ordinary := maxi(0,int(_training_result().score)-int(before.score))
 	stats.rare_bonus = int(stats.get("rare_bonus",0)) + ordinary * 9
-	rare_feedback.text = "レア標的 ×10　+%d" % (ordinary * 10)
-	rare_feedback_remaining = 1.6
-	rare_feedback.show()
+	score_multiplier = true
 	_spawn_rare_hit(target)
 	if equipment:
 		var kind := int(target.get_meta("equipment_kind"))
@@ -1473,6 +1539,7 @@ func _update_targets(delta:float)->void:
 			for index in targets.size():
 				_relocate_target(index)
 	for target in targets:
+		target.get_node("CenterMark").visible = bool(data.get("marker_equipped",false)) and training_weapon != 4
 		target.get_node("CenterMark").position = (camera.global_position - target.global_position).normalized() * float(Balance.DIFFICULTY[training_difficulty].radius) * 1.015
 
 func _ray_hit()->Dictionary:
@@ -1492,7 +1559,7 @@ func _ray_hit()->Dictionary:
 			distance = fraction
 			# 旧自由練習と同じ100mレイの差分をqへ渡し、浮動小数の端数も維持する。
 			var q := Balance.center_quality(origin, endpoint - origin, targets[index].global_position, radius)
-			result = {"index":index, "q":q, "precision":TargetScoring.reward_factor(q,training_risk)-1.0 if training_weapon != 4 else pow(q,1.5)}
+			result = {"index":index, "q":q, "position":origin+(endpoint-origin)*fraction, "precision":TargetScoring.reward_factor(q,training_risk)-1.0 if bool(data.get("marker_equipped",false)) and training_weapon != 4 else 0.0}
 	return result
 
 func _fire_shot()->void:
@@ -1528,6 +1595,7 @@ func _fire_shot()->void:
 	if hit.is_empty():
 		streak = 0
 		return
+	_set_score_hit_position(hit.position)
 	stats.hits = int(stats.hits) + 1
 	stats.kills = int(stats.kills) + 1
 	stats.base_points = float(stats.base_points) + 45.0
@@ -1614,8 +1682,7 @@ func _explode(projectile:Dictionary, impact:Dictionary)->void:
 		blast_effects.pop_front().node.queue_free()
 	if _grenade_positions().all(func(position): return position.x > 999):
 		group_respawn = 0.35
-	hit_label.text = "着弾 (%.1f, %.1f, %.1f) ／ 直撃 %d・爆風 %d体 ／ 今回 %d体" % [impact.position.x, impact.position.y, impact.position.z, direct_ids.size(), blast_ids.size(), killed]
-	hit_flash = 1.5
+	_set_score_hit_position(impact.position)
 	_add_point_feedback(before, false)
 	_maybe_progress_checkpoint()
 
@@ -1665,6 +1732,7 @@ func _physics_process(delta:float)->void:
 	super._physics_process(delta)
 
 func _process(delta:float)->void:
+	_update_collection_hud()
 	progress_retry_clock += minf(delta, 0.25)
 	save_worker.poll()
 	if not save_worker.error.is_empty():
@@ -1716,6 +1784,7 @@ func _process(delta:float)->void:
 				blast_effects.remove_at(index)
 
 func _process_presentation(delta:float)->void:
+	_update_collection_hud()
 	Input.action_release("shoot")
 	measurement_shooting = false
 	burst_remaining = 0
@@ -1825,6 +1894,9 @@ func _maybe_progress_checkpoint()->void:
 	if training_weapon == 1:
 		var stored:float = data.progression.tracking_seconds
 		changed = floori(stored + maxf(0.0, float(stats.track_time) - float(previous.get("progress_tracking_seconds", 0.0))) + 0.000001) > floori(stored + 0.000001)
+		var collected := float(data.get("collection_tracking",0.0))
+		var delta := maxf(0.0,float(stats.track_time)-float(previous.get("progress_tracking_seconds",0.0)))
+		changed = changed or floori(collected+delta+0.000001) > floori(collected+0.000001)
 	if changed:
 		_checkpoint_training()
 		progress_retry_clock = 0.0
@@ -1840,6 +1912,7 @@ func _session_record()->Dictionary:
 		record.equipment_kills = equipment_kills.duplicate()
 	record.scoring_version = Balance.SCORING_VERSION if training_measurement or training_weapon == 4 else TargetScoring.VERSION
 	record.target_risk = training_risk if not training_measurement and training_weapon != 4 else null
+	record.marker_equipped = bool(data.get("marker_equipped",false)) and not training_measurement and training_weapon != 4
 	if training_weapon >= 3:
 		record.extra = {"rule_version":1, "grid_switches":grid_switches.duplicate(), "grenade_events":grenade_events.duplicate(true), "in_flight":projectiles.size(), "blast_radius":TrainingExtras.BLAST_RADIUS, "blast_damage":TrainingExtras.BLAST_DAMAGE}
 	return record
@@ -1897,11 +1970,10 @@ func _present_result()->void:
 	var raw:Dictionary = last_result_record.get("metrics", {})
 	result_values.show()
 	result_values.text = "発射 %d発 ／ 命中弾 %d発\n命中率 %.1f%% ／ 撃破 %d体" % [int(raw.get("shots", 0)), int(raw.get("hits", 0)), float(last_result_record.get("accuracy", 0.0)) * 100.0, int(raw.get("kills", 0))]
-	result_comparison.text = "この練習から兵士プロフィールは作りません。"
+	result_comparison.text = ""
 	result_flavor.text = "成果を保存しました。武器の自動変更や解放報酬の追加はありません。"
 	result_review.hide()
-	adopt_button.disabled = true
-	adopt_button.text = "自由練習専用（兵士には採用できません）"
+	adopt_button.hide()
 	result_message.text = ""
 	replay_diorama.hide()
 	extra_result.show()
@@ -1935,10 +2007,10 @@ func _open_v2_result_details()->void:
 	info_panel.show()
 
 func _open_help()->void:
-	if mode not in [Mode.PREP, Mode.ARMY, Mode.RECORDS]:
+	if mode not in [Mode.PREP, Mode.RECORDS]:
 		return
-	info_title.text = "撃破・追従達成で次の練習へ"
+	info_title.text = "撃って集める練習"
 	info_review.hide()
-	info_text.text = "最初の標的を撃つと訓練場が開き、3・2・1の後に自由練習が始まります。最初の有効命中は生涯一度だけ進行へ反映され、射撃成績には入りません。\n\nTabを押している間だけ練習を停止し、武器・標的編集・兵士作成・終了を操作できます。Tabを離すと一覧が閉じます。ターゲット編集では適用またはキャンセルで戻ります。武器や配点の変更前後は別記録となり、追加の待ち時間はありません。Escは一時停止と設定です。\n\nターゲット編集はメイン画面からも開けます。左が広く低リスク、右が中心へ集中。右ほど中心の報酬が増え、端が減ります。数字は命中1発、アサルトのみ有効追従1秒が単位です。バーストは3発撃破の加点が別途あります。測定とグレネードは編集対象外です。\n\n撃破または有効追従累計1秒が1達成。右側の一覧には最初から五つの枠があり、累計10／100／500／1,500で武器を解放します。100達成で60秒の兵士作成が解放されます。既存の測定利用権は維持します。途中終了した測定は採用できません。\n\n兵士は三つの固定枠。検証用の全データ初期化はEsc内の「検証用操作」から二段階で実行でき、個人設定も初期値へ戻ります。"
+	info_text.text = "最初の標的を撃つと訓練場が開き、カウント後に自由練習が始まります。\n\nTabを押している間は練習が止まり、武器・標的装備・ターゲット編集・終了を操作できます。Escは一時停止と設定です。\n\n撃破またはアサルトライフルの有効追従累計1秒が1達成です。武器の解放とコレクションのゲージが進みます。最初の10達成で中心マーカー、以降30達成ごとに収集品を入手します。\n\n中心マーカーは入手後、Tabの標的装備から装着できます。未装備では中心も端も均一配点です。グレネードは固定配点です。\n\n自由練習で見つかる剣・盾・防具は、撃破するとコレクションに登録されます。過去の測定記録は記録から閲覧できます。"
 	info_panel.show()
 	_sync_navigation()

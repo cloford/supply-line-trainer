@@ -39,7 +39,7 @@ func capture(name:String)->void:
 		root.get_texture().get_image().save_png(output.path_join(name + ".png"))
 
 func begin(weapon:int, measured:bool = false)->void:
-	if measured:game.data.completed_measurement_ids = ["fixture-measurement-access"]
+	if measured:game.selected_measurement = false
 	game._show_prep()
 	game.selected_weapon = weapon
 	game.selected_measurement = measured
@@ -148,24 +148,6 @@ func check_ui_edits()->void:
 	game.data.settings = retained
 	game._sync_settings_controls(retained)
 	game._settings_back()
-	game._show_army()
-	game.profile_name.text = "日本語の新しい兵士名"
-	game.profile_name.grab_focus()
-	await frames()
-	var save_button:Button = game.profile_name.get_parent().get_child(1)
-	var save_point := save_button.get_global_rect().get_center()
-	pointer_button(save_point, true)
-	await frames()
-	for tick in 5:game._refresh_army_runtime()
-	check(game.profile_name.text == "日本語の新しい兵士名", "unfocused army name overwritten")
-	pointer_button(save_point, false)
-	await frames()
-	check(game.data.names[0] == "日本語の新しい兵士名", "army name save lost draft")
-	game.profile_name.text = "別枠へ移る前の下書き"
-	game._select_soldier(1)
-	check(game.data.names[1] != "別枠へ移る前の下書き", "army draft saved to another slot")
-	game._select_soldier(0)
-	check(game.profile_name.text == "日本語の新しい兵士名", "slot switch failed to restore saved name")
 	begin(0)
 	tab = InputEventKey.new()
 	tab.keycode = KEY_TAB
@@ -180,6 +162,8 @@ func check_ui_edits()->void:
 	tab.echo = true
 	Input.parse_input_event(tab)
 	check(game.interaction == game.Interaction.TAB, "Tab repeat toggled panel")
+	game.data.collection_kills = maxi(10,int(game.data.get("collection_kills",0)))
+	game.data.marker_equipped = true
 	game._open_target_editor()
 	check(game.tab_panel._guide_styles.is_empty(), "closing tray left the assault highlight")
 	tab = tab.duplicate()
@@ -196,68 +180,7 @@ func check_ui_edits()->void:
 	check(game.tab_panel._guide_styles.is_empty(), "reloaded guide highlighted a second time")
 	await game._finish_training(false)
 	game.data = V2Save.defaults()
-	game.combat.set_data(game.data)
 	game._show_prep()
-
-func check_rare_targets()->void:
-	check(game._rare_roll(0.0) and game._rare_roll(0.099999) and not game._rare_roll(0.10) and not game._rare_roll(1.0), "rare roll boundary")
-	var seeded := RandomNumberGenerator.new()
-	var seed_value := 0
-	while true:
-		seeded.seed = seed_value
-		if seeded.randf() < 0.1 and seeded.randf() >= 0.1:
-			break
-		seed_value += 1
-	game.rare_rng.seed = seed_value
-	begin(0)
-	var target:StaticBody3D = game.targets[0]
-	check(target.has_node("RareRing"), "first forced rare spawn missing")
-	var position := target.position
-	var rng_state:int = game.rare_rng.state
-	game.camera.look_at(game.camera.global_position + Vector3.BACK)
-	await physics_frame
-	await physics_frame
-	game._fire_shot()
-	check(game.stats.hits == 0 and target.position == position and game.rare_rng.state == rng_state, "miss rerolled rare target")
-	game._open_pause()
-	game._resume_pause()
-	game._open_tab()
-	game._close_tab()
-	check(target.has_node("RareRing") and game.rare_rng.state == rng_state, "pause or Tab rerolled rare target")
-	await create_timer(0.25).timeout
-	game.mouse_blocked = false
-	game.fire_cooldown = 0.0
-	await aim()
-	await capture("rare-target")
-	game._fire_shot()
-	var ordinary_stats:Dictionary = game.stats.duplicate()
-	ordinary_stats.erase("rare_bonus")
-	var ordinary:int = TargetScoring.score(0,0,ordinary_stats,game.session_fraction).score
-	var result:Dictionary = game._training_result()
-	check(ordinary > 0 and result.score == ordinary * 10 and game.stats.rare_bonus == ordinary * 9, "rare hit did not multiply exactly once")
-	check(game.rare_feedback.visible and game.rare_feedback.text.contains("+%d" % result.score), "rare total not visible")
-	check(not target.has_node("RareRing") and game.stats.kills == 1, "rare state carried into the ordinary target")
-	game._update_hud()
-	await capture("rare-hit")
-	var recovered:Dictionary = game.data.duplicate(true)
-	var active:Dictionary = recovered.active_training.duplicate(true)
-	check(active.rare_bonus == ordinary * 9 and active.credits == result.score, "rare checkpoint differs from score")
-	check(V2Save.save_data(recovered), "persist rare checkpoint")
-	recovered = V2Save.load_data()
-	check(recovered.training_history[0].credits == result.score and int(recovered.credits) == result.score, "checkpoint recovery lost rare points")
-	V2Ledger.finish(recovered,active,"終了")
-	check(int(recovered.credits) == result.score and recovered.training_history.size() == 1, "recovered rare shot paid twice")
-	await game._finish_training(false)
-	check(int(game.data.credits) == result.score and game.data.training_history[0].score == result.score, "early finish lost rare points")
-	var one_hundred := {"base_points":100.0/(float(Balance.POINT_WEIGHTS[0])*float(Balance.DIFFICULTY[0].reward)), "rare_bonus":900}
-	check(TargetScoring.score(0,0,one_hundred,0.0).score == 1000, "100 ordinary points plus the rare bonus should equal 1000")
-	game.rare_rng.seed = seed_value
-	rng_state = game.rare_rng.state
-	begin(0,true)
-	check(not game.targets[0].has_node("RareRing") and game.rare_rng.state == rng_state and not game.rare_feedback.visible, "measurement inherited rare target")
-	await game._finish_training(false)
-	game.data = V2Save.defaults()
-	game.combat.set_data(game.data)
 
 func check_operation_layout(name:String)->void:
 	await frames()
@@ -275,13 +198,12 @@ func check_equipment_targets()->void:
 	check(game.equipment_view.visible and not game.prep_panel.visible,"catalog did not open from main")
 	check(game.equipment_view.collection_summary.text.begins_with("発見 0 / 3"),"fresh catalog count")
 	for card:Dictionary in game.equipment_view.cards:
-		check(card.title.text == "???" and card.count.text == "累計撃破 0","undiscovered item revealed details")
+		check(card.title.text == "???　未発見" and card.count.text == "累計撃破 0" and card.lore.text.is_empty(),"undiscovered item revealed details")
 	await capture("catalog-undiscovered")
 	game.equipment_view.close_button.pressed.emit()
 	check(game.prep_panel.visible and not game.equipment_view.visible,"catalog return")
 	check(game.catalog_button.has_focus(),"catalog return lost keyboard focus")
 	begin(0)
-	game._set_rare_target(game.targets[0],false)
 	game._spawn_equipment_target(0)
 	var ordinary_equipment:StaticBody3D = game.equipment_target
 	game.camera.look_at(game.camera.global_position+Vector3.BACK)
@@ -293,12 +215,9 @@ func check_equipment_targets()->void:
 	await game._finish_training(false)
 	check(not game.equipment_target,"finish left unsettled equipment on screen")
 	game.data = V2Save.defaults()
-	game.combat.set_data(game.data)
 	begin(0)
 	game.camera.rotation = Vector3.ZERO
 	game.player.rotation = Vector3.ZERO
-	game._set_rare_target(game.targets[0],true)
-	var gold_rng:int = game.rare_rng.state
 	var seed_value := 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
@@ -311,7 +230,7 @@ func check_equipment_targets()->void:
 	check(not game.equipment_target,"equipment spawned before its interval")
 	game.training_elapsed = 3.0
 	game._tick_equipment_target()
-	check(game.targets.size() == 2 and game.targets[0].has_node("RareRing") and game.rare_rng.state == gold_rng,"equipment replaced or rerolled gold")
+	check(game.targets.size() == 2 and not game.targets[0].has_node("RareRing"),"equipment replaced normal target")
 	var expires:float = game.equipment_expires
 	var equipment_state:int = game.equipment_rng.state
 	var equipment:StaticBody3D = game.equipment_target
@@ -329,7 +248,7 @@ func check_equipment_targets()->void:
 	game.training_elapsed = expires
 	game._tick_equipment_target()
 	check(not game.equipment_target and game.targets.size() == 1 and game.data.equipment_catalog == [0,0,0],"expiry counted as discovery")
-	var gold_position:Vector3 = game.targets[0].position
+	var normal_position:Vector3 = game.targets[0].position
 	for pass_index in 2:
 		for kind in 3:
 			game.camera.rotation = Vector3.ZERO
@@ -345,7 +264,7 @@ func check_equipment_targets()->void:
 			game._fire_shot()
 			var total_delta:int = game._training_result().score - score_before
 			check(total_delta > 0 and total_delta % 10 == 0 and int(game.stats.rare_bonus) - bonus_before == total_delta / 10 * 9,"equipment awarded more or less than one rare bonus")
-			check(not game.equipment_target and game.targets[0].position == gold_position and game.targets[0].has_node("RareRing"),"equipment hit moved gold target")
+			check(not game.equipment_target and game.targets[0].position == normal_position and not game.targets[0].has_node("RareRing"),"equipment hit moved normal target")
 			check(int(game.data.equipment_catalog[kind]) == pass_index+1,"equipment catalog kill count wrong")
 			V2Ledger.checkpoint(game.data,game._session_record())
 			check(int(game.data.equipment_catalog[kind]) == pass_index+1,"equipment checkpoint duplicated kill")
@@ -358,7 +277,7 @@ func check_equipment_targets()->void:
 			check(notice.heading == "図鑑に登録" and notice.title in EquipmentCatalog.NAMES,"catalog notice omitted heading or item name")
 	await aim(0)
 	game._fire_shot()
-	check(game.data.equipment_catalog == [2,2,2] and game.stats.kills == 7,"gold hit changed equipment count or standard progress")
+	check(game.data.equipment_catalog == [2,2,2] and game.stats.kills == 7,"normal hit changed equipment count or standard progress")
 	var expected:int = game._training_result().score
 	var active:Dictionary = game.data.active_training.duplicate(true)
 	check(V2Save.save_data(game.data),"save equipment checkpoint")
@@ -373,16 +292,9 @@ func check_equipment_targets()->void:
 	await capture("catalog-discovered")
 	check(game.equipment_view.collection_summary.text == "発見 3 / 3","catalog counted repeat kills as discoveries")
 	game._show_prep()
-	begin(0,true)
-	game.training_elapsed = 5.0
-	equipment_state = game.equipment_rng.state
-	game._tick_equipment_target()
-	check(not game.equipment_target and game.equipment_rng.state == equipment_state,"measurement rolled equipment")
-	await game._finish_training(false)
 	for notice_phase in 30:
 		game.progression_view._process(4.0)
 	game.data = V2Save.defaults()
-	game.combat.set_data(game.data)
 
 func _run()->void:
 	if OS.get_environment("SLT_TEST_DATA") != "1":
@@ -403,10 +315,9 @@ func _run()->void:
 	game.data.settings.shot_sound = 3
 	game.data.settings.hit_sound = 3
 	await check_ui_edits()
-	await check_rare_targets()
 	await check_equipment_targets()
 	check(Progression.total(game.data) == 0 and Progression.unlocked(game.data,0) and not Progression.unlocked(game.data,1), "new game locks wrong")
-	check(game.slot_buttons.size() == 3 and game.data.profiles.size() == 3, "army slots expanded")
+	check(game.combat.state.is_empty(), "retired combat initialized")
 	await capture("01-first-preparation")
 	game._select_weapon(1)
 	check(game.selected_weapon == 0, "locked selection allowed")
@@ -529,12 +440,6 @@ func _run()->void:
 	Input.action_release("shoot")
 	game._finish_training(false)
 	check(Progression.total(game.data) == before + 1, "AR fraction not carried across sessions")
-	var progress_before := Progression.total(game.data)
-	begin(0,true)
-	await aim()
-	game._fire_shot()
-	game._finish_training(false)
-	check(Progression.total(game.data) == progress_before and game.adopt_button.disabled, "partial measurement progressed")
 	grant_all()
 	begin(2)
 	await capture("05-burst-practice")
@@ -555,7 +460,7 @@ func _run()->void:
 	check(unique.size() == 9, "grid bag was biased before full cycle")
 	await capture("06-grid-practice")
 	game._finish_training(false)
-	check(game.adopt_button.disabled and not game.result_review.visible, "grid offered soldier profile")
+	check(not game.adopt_button.visible and not game.result_review.visible, "grid offered soldier profile")
 	await capture("07-grid-result")
 	begin(4)
 	game.camera.look_at(Vector3(-1.6, game.camera.global_position.y, -8.0))
@@ -580,7 +485,7 @@ func _run()->void:
 	check(int(game._training_result().score) <= 10, "grenade per-shot credit cap failed")
 	await capture("09-grenade-aftermath")
 	game._finish_training(false)
-	check(game.adopt_button.disabled, "GL offered profile")
+	check(not game.adopt_button.visible, "GL offered profile")
 	await capture("10-grenade-result")
 	# 本番保存失敗→累計射撃事実を保持して再試行（実データでない）。
 	begin(0)
@@ -624,32 +529,6 @@ func _run()->void:
 	game._open_pause()
 	check(game.pause_panel.visible and game.mode == game.Mode.PAUSED, "pause did not appear immediately")
 	check(game.save_worker.pending(), "request was incorrectly treated as durable")
-	# 本番commit経路:保存完了まで購入候補を残高/能力へ反映せず、描画を継続する。
-	game.save_worker.finish()
-	game.data.credits = "5000"
-	game.data.lifetime_credits = "5000"
-	game._visit_army()
-	game.selected_soldier = 0
-	var balance:String = game.data.credits
-	var level:int = game.data.protection[0]
-	game._purchase_protection()
-	check(game.durable_busy and game.busy_panel.visible,"durable purchase had no processing UI")
-	check(game.data.credits == balance and game.data.protection[0] == level,"uncommitted purchase changed live data")
-	var drawn_frames := 0
-	while game.durable_busy:
-		await process_frame
-		drawn_frames += 1
-	check(drawn_frames >= 2 and game.data.protection[0] == level+1,"purchase froze rendering or did not commit")
-	balance = game.data.credits
-	level = game.data.protection[0]
-	V2Save.test_fail_step = "temp"
-	await game._purchase_protection()
-	check(game.data.credits == balance and game.data.protection[0] == level,"failed purchase changed data")
-	V2Save.test_fail_step = ""
-	await game._purchase_protection()
-	check(game.data.protection[0] == level+1,"purchase retry failed")
-	game._resume_from_army()
-	check(game.mode == game.Mode.TRAINING,"army did not restore same practice")
 	game._open_pause()
 	game._open_condition_picker()
 	game.condition_weapon.select(1)
@@ -691,13 +570,16 @@ func _run()->void:
 		game._settings_back()
 		game._finish_training(false)
 		game._show_prep()
+		game.data.collection_kills = maxi(10,int(game.data.get("collection_kills",0)))
+		game.data.marker_equipped = true
 		game._open_main_target_editor()
 		await capture("target-editor-%dx%d" % [dimensions.x,dimensions.y])
 		for label in game.target_preview.find_children("*", "Label", true, false):
 			check(game.target_preview.get_global_rect().encloses(label.get_global_rect()), "target text overflow")
 		game._cancel_target_edit()
-		game._show_army()
-		await capture("army-%dx%d" % [dimensions.x,dimensions.y])
+		game._open_equipment_catalog()
+		await capture("collection-%dx%d" % [dimensions.x,dimensions.y])
+		game._show_prep()
 		game._show_records()
 		while game.data.training_history.size() < 200:
 			game.data.training_history.append(game.data.training_history[0].duplicate(true))

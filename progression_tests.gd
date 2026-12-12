@@ -20,6 +20,7 @@ func _init()->void:
 		push_error("SLT_TEST_DATA=1 and isolated APPDATA required")
 		quit(2)
 		return
+	check_collections()
 	var data := V2Save.defaults()
 	check(Progression.unlocked(data,0) and not Progression.unlocked(data,1),"fresh HG only")
 	check(not Progression.list_visible(data),"fresh list hidden")
@@ -202,3 +203,57 @@ func _init()->void:
 		for failure in failures:
 			push_error(failure)
 		quit(1)
+
+func check_collections()->void:
+	var veteran := V2Save.defaults()
+	for key in ["collection_version","marker_equipped","collection_kills","collection_tracking"]:
+		veteran.erase(key)
+	var saved_record := record("previous",0,1502)
+	saved_record.credits = 225
+	V2Ledger.finish(veteran,saved_record,"終了")
+	var interrupted := record("interrupted",1,0,0.9)
+	V2Ledger.checkpoint(veteran,interrupted)
+	veteran.equipment_catalog = [2,1,0]
+	veteran.settings.fov = 96
+	check(V2Save.save_data(veteran),"write legacy data")
+	var original := FileAccess.get_sha256(V2Save.PATH)
+	V2Save.test_fail_step = "collection_backup"
+	check(V2Save.load_data().get("migration_failed",false),"backup failure blocks migration")
+	V2Save.test_fail_step = ""
+	check(FileAccess.get_sha256(V2Save.PATH) == original,"backup failure modified original")
+	V2Save.test_fail_step = "temp"
+	check(V2Save.load_data().get("migration_failed",false),"migration write failure blocks migration")
+	V2Save.test_fail_step = ""
+	check(FileAccess.get_sha256(V2Save.PATH) == original,"write failure modified original")
+	var migrated := V2Save.load_data()
+	var backup := str(migrated.get("collection_backup",""))
+	check(not backup.is_empty() and FileAccess.get_sha256(backup)==original,"migration did not archive original bytes")
+	check(CollectionRewards.total(migrated)==0 and not migrated.marker_equipped and Progression.unlocked(migrated,4),"migration retroactively awarded collection or lost unlock")
+	check(migrated.credits=="225" and migrated.settings.fov==96 and migrated.equipment_catalog==[2,1,0] and migrated.training_history.size()==2,"migration lost records, credit, settings or discoveries")
+	var ar := record("new-ar",1,0,0.2)
+	V2Ledger.finish(migrated,ar,"終了")
+	check(CollectionRewards.total(migrated)==0,"pre-migration fraction counted")
+	var running := record("current",0,9)
+	V2Ledger.checkpoint(migrated,running)
+	check(CollectionRewards.model(migrated).remaining==1,"9 before first reward")
+	running.progress_kills=10
+	V2Ledger.checkpoint(migrated,running)
+	V2Ledger.checkpoint(migrated,running)
+	check(CollectionRewards.model(migrated).marker_owned and CollectionRewards.model(migrated).remaining==30 and not migrated.marker_equipped,"10 should unlock marker once")
+	migrated.marker_equipped=true
+	running.progress_kills=39
+	V2Ledger.checkpoint(migrated,running)
+	check(CollectionRewards.model(migrated).remaining==1,"39 before next reward")
+	check(V2Save.save_data(migrated),"persist partial session")
+	var resumed := V2Save.load_data()
+	V2Ledger.finish(resumed,running,"終了")
+	check(resumed.marker_equipped and CollectionRewards.total(resumed)==39,"double-settlement on resume")
+	var more_ar := record("next-ar",1,123,0.8)
+	V2Ledger.finish(resumed,more_ar,"変更")
+	check(CollectionRewards.model(resumed).items==[1,0,0,0,0,0] and CollectionRewards.total(resumed)==40,"AR fraction or first repeat reward")
+	V2Ledger.finish(resumed,record("more",3,183),"終了")
+	var result := CollectionRewards.model(resumed)
+	check(result.total==223 and result.items==[2,1,1,1,1,1] and result.remaining==27 and result.next_name==CollectionRewards.NAMES[1],"six-item cycle/carry")
+	check(V2Save.save_data(resumed),"cycle save failed")
+	var again := V2Save.load_data()
+	check(CollectionRewards.model(again)==result and again.collection_backup==backup and FileAccess.get_sha256(backup)==original,"migration reran or archive changed")

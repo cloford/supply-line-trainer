@@ -23,6 +23,7 @@ func configure(data:Dictionary)->void:
 	assert(not _thread)
 	_archives = {}
 	for key in ARCHIVE_KEYS:
+		if not data.has(key):continue
 		_archives[key] = data[key].duplicate(true)
 	accept_refs(data)
 	_configured = true
@@ -33,6 +34,7 @@ func configured()->bool:
 func accept_refs(data:Dictionary)->void:
 	_archive_refs = {}
 	for key in ARCHIVE_KEYS:
+		if not data.has(key):continue
 		_archive_refs[key] = data[key].duplicate()
 
 func _small_snapshot(data:Dictionary)->Dictionary:
@@ -49,11 +51,12 @@ func start_transaction(candidate:Dictionary)->void:
 	var snapshot := _small_snapshot(candidate)
 	var plan:Dictionary = {}
 	for key in ARCHIVE_KEYS:
+		if not candidate.has(key):continue
 		plan[key] = []
 		for record in candidate[key]:
 			var source_key := ""
 			var source_index := -1
-			for cached_key in ARCHIVE_KEYS:
+			for cached_key in _archive_refs:
 				for index in _archive_refs[cached_key].size():
 					if is_same(record,_archive_refs[cached_key][index]):
 						source_key = cached_key
@@ -119,12 +122,12 @@ func _write(snapshot:Dictionary)->Dictionary:
 	if transaction:
 		archives = {}
 		var plan:Dictionary = snapshot["_archive_plan"]
-		for key in ARCHIVE_KEYS:
+		for key in plan:
 			archives[key] = []
 			for row in plan[key]:
 				archives[key].append(_archives[str(row.source)][int(row.index)] if row.has("source") else row.value)
 		snapshot.erase("_archive_plan")
-	for key in ARCHIVE_KEYS:
+	for key in archives:
 		snapshot[key] = archives[key]
 	var started := Time.get_ticks_usec()
 	var okay := V2Save.save_owned_snapshot(snapshot)
